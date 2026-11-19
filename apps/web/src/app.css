@@ -1,0 +1,132 @@
+@import "tailwindcss";
+
+:root {
+  --color-paper: #F4EFE6;
+  --color-ink: #14110F;
+  --color-wax: #B3261E;
+  --color-brass: #C9A227;
+  --color-oracle: #5B8CFF;
+  --color-slate: #1E2430;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #0E121A;
+  color: var(--color-paper);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  overflow-x: hidden;
+}
+
+/* Two Rooms Layout */
+.vault-room {
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  background-image: radial-gradient(#d3cabb 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.oracle-room {
+  background-color: var(--color-slate);
+  color: #E2E8F0;
+  background-image: radial-gradient(#273142 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Desk Lamp Glow */
+.desk-lamp-lit {
+  box-shadow: inset 0 0 100px rgba(201, 162, 39, 0.18), 0 0 50px rgba(201, 162, 39, 0.15);
+}
+
+.desk-lamp-dim {
+  filter: brightness(0.65);
+}
+
+/* Redaction Press Animation */
+.redaction-bar {
+  background-color: #14110F;
+  color: #14110F;
+  user-select: none;
+  padding: 0 4px;
+  border-radius: 2px;
+  display: inline-block;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.wax-seal-chip {
+  background-color: var(--color-wax);
+  color: #FFFFFF;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+  font-weight: bold;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  box-shadow: 0 2px 5px rgba(179, 38, 30, 0.4), inset 0 1px 1px rgba(255, 255, 255, 0.3);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #8B1A13;
+  margin: 0 2px;
+}
+
+/* Thermal Perforated Edge */
+.perforated-edge-top {
+  position: absolute;
+  top: -6px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  background: radial-gradient(circle, transparent, transparent 50%, #FAF8F5 50%, #FAF8F5 100%);
+  background-size: 12px 12px;
+}
+
+.perforated-edge-bottom {
+  position: absolute;
+  bottom: -6px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  background: radial-gradient(circle, transparent, transparent 50%, #FAF8F5 50%, #FAF8F5 100%);
+  background-size: 12px 12px;
+  transform: rotate(180deg);
+}
+
+/* Hold to Release Stamp */
+.stamp-button {
+  background: linear-gradient(145deg, #C9A227, #9B7B18);
+  box-shadow: 0 4px 15px rgba(201, 162, 39, 0.3), inset 0 2px 2px rgba(255, 255, 255, 0.4);
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.stamp-button:active, .stamp-button.pressing {
+  transform: scale(0.96) translateY(2px);
+  box-shadow: 0 2px 8px rgba(201, 162, 39, 0.4), inset 0 2px 5px rgba(0, 0, 0, 0.3);
+}
+
+/* Plain Mode (High Contrast & No Animation) */
+.plain-mode * {
+  animation: none !important;
+  transition: none !important;
+  box-shadow: none !important;
+}
+
+.plain-mode .vault-room {
+  background: #FFFFFF !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+}
+
+.plain-mode .oracle-room {
+  background: #000000 !important;
+  color: #FFFFFF !important;
+  border: 2px solid #FFFFFF !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

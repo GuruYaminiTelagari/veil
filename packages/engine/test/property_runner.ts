@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert';
+import {
+  LocalVault,
+  scanWithRules,
+  maskText,
+  unsealResponse,
+  auditOutboundPayload,
+  isValidLuhn,
+  isValidIBAN,
+  decideExecutionRoute,
+  ReceiptBuilder
+} from '../src/index.ts';
+import type { SensitiveSpan } from '../src/types.ts';
+
+test('Property 1: Round Trip Idempotency — unseal(mask(text)) === originalText', () => {
+  const sampleWords = ['Eleanor', 'Vance', 'Sterling', 'Hospital', 'Boston', 'Meridian', 'Apex'];
+  for (let iter = 0; iter < 100; iter++) {
+    const vault = new LocalVault();
+    const entity = sampleWords[iter % sampleWords.length];
+    const original = `Clinical evaluation for ${entity} regarding treatment protocols.`;
+    const spans: SensitiveSpan[] = [
+      {
+        text: entity,
+        type: 'PERSON',
+        confidence: 0.95,
+        start: 24,
+        end: 24 + entity.length
+      }
+    ];
+
+    const masked = maskText(original, spans, vault, 'Strict');
+    assert.ok(!masked.maskedText.includes(entity), `Masked text still contains ${entity}`);
+
+    const unsealed = unsealResponse(masked.maskedText, vault);
+    assert.strictEqual(unsealed.unsealedText, original);
+    assert.strictEqual(unsealed.hallucinations.length, 0);
+  }
+});
+
+test('Property 2: No Leakage — sanitized payload contains zero secret strings', () => {
+  for (let iter = 0; iter < 100; iter++) {
+    const vault = new LocalVault();
+    const email = `user_${iter}_test@privacyguard.example.org`;
+    const doc = `Direct inquiries regarding account balance to ${email} immediately.`;
+    const spans = scanWithRules(doc);
+
+    const maskResult = maskText(doc, spans, vault, 'Strict');
+    const audit = auditOutboundPayload(maskResult.maskedText, 'Summarize document', vault);
+
+    assert.strictEqual(maskResult.maskedText.toLowerCase().includes(email.toLowerCase()), false);
+    assert.strictEqual(audit.passed, true);
+    assert.strictEqual(audit.leaksFound.length, 0);
+  }
+});
+
+test('Property 3: Stable Codenames — same entity always maps to exact same codename', () => {
+  for (let iter = 0; iter < 100; iter++) {
+    const vault = new LocalVault();
+    const entityName = `Dr. Robert Mercer_${iter}`;
+    const code1 = vault.getOrAssignCodename(entityName, 'PERSON');
+    const code2 = vault.getOrAssignCodename(entityName, 'PERSON');
+    const code3 = vault.getOrAssignCodename(`  ${entityName.toLowerCase()}  `, 'PERSON');
+
+    assert.strictEqual(code1, code2);
+    assert.strictEqual(code1, code3);
+    assert.strictEqual(vault.size(), 1);
+  }
+});
+
+test('Property 4: Luhn Algorithm & IBAN Validators — accept valid, reject corrupted', () => {
+  // Valid Luhn numbers
+  assert.strictEqual(isValidLuhn('79927398713'), true);
+  assert.strictEqual(isValidLuhn('49927398716'), true);
+
+  // Corrupted Luhn numbers
+  assert.strictEqual(isValidLuhn('79927398714'), false);
+  assert.strictEqual(isValidLuhn('49927398717'), false);
+
+  // Valid IBAN
+  assert.strictEqual(isValidIBAN('GB82 WEST 1234 5698 7654 32'), true);
+  // Corrupted IBAN
+  assert.strictEqual(isValidIBAN('GB82 WEST 1234 5698 7654 39'), false);
+});
+
+test('Property 5: Policy Safety — sensitive steps are ONLY_ON_DEVICE under all conditions', () => {
+  const configs = [
+    { cloudEnabled: true, docLen: 300, online: true, forced: 'NORMAL' },
+    { cloudEnabled: false, docLen: 300, online: true, forced: 'NORMAL' },
+    { cloudEnabled: true, docLen: 2500, online: true, forced: 'NORMAL' },
+    { cloudEnabled: true, docLen: 500, online: false, forced: 'NORMAL' },
+    { cloudEnabled: true, docLen: 3000, online: false, forced: 'NORMAL' },
+    { cloudEnabled: false, docLen: 300, online: true, forced: 'FORCE_DEVICE' },
+    { cloudEnabled: true, docLen: 300, online: true, forced: 'FORCE_CLOUD' }
+  ];
+
+  for (const c of configs) {
+    const decision = decideExecutionRoute(
+      c.docLen,
+      c.online,
+      {
+        cloudEnabled: c.cloudEnabled,
+        complexityThreshold: 600,
+        defaultSensitivity: 'Strict',
+        promptVersion: '1.0',
+        regionVersion: '1.0',
+        maxChunkChars: 1200
+      },
+      c.forced as any
+    );
+
+    // INVARIANT 1: Sensitive steps are NEVER allowed to resolve to cloud mode
+    assert.strictEqual(decision.scanMode, 'ONLY_ON_DEVICE');
+    assert.strictEqual(decision.auditMode, 'ONLY_ON_DEVICE');
+    assert.strictEqual(decision.unsealMode, 'ONLY_ON_DEVICE');
+
+    // INVARIANT 2: If offline, cloud reasoning must NEVER be engaged
+    if (!c.online && c.forced !== 'FORCE_CLOUD') {
+      assert.strictEqual(decision.useCloudForReasoning, false);
+    }
+  }
+});
+
+test('Property 6: Receipt Integrity — step totals and brain metrics match aggregated values', () => {
+  for (let iter = 1; iter <= 50; iter++) {
+    const builder = new ReceiptBuilder('medical_case');
+    const deviceSteps = iter % 5;
+    const cloudSteps = 2;
+
+    for (let d = 0; d < deviceSteps; d++) {
+      builder.recordStep(`device_step_${d}`, 'DEVICE', 45, 200, 150);
+    }
+    for (let c = 0; c < cloudSteps; c++) {
+      builder.recordStep(`cloud_step_${c}`, 'CLOUD', 180, 150, 400);
+    }
+
+    const receipt = builder.build();
+    assert.strictEqual(receipt.steps.length, deviceSteps + cloudSteps);
+    const expectedPct = Math.round((deviceSteps / (deviceSteps + cloudSteps)) * 100);
+    assert.strictEqual(receipt.onDevicePercentage, expectedPct);
+  }
+});

@@ -1,0 +1,92 @@
+import type { BorderReceipt } from '../../packages/engine/src/types.ts';
+
+export function renderReceiptHTML(receipt: BorderReceipt): string {
+  const dateStr = new Date(receipt.ts).toISOString().replace('T', ' ').substring(0, 19);
+
+  const stepsRows = receipt.steps
+    .map(
+      s => `
+    <div class="flex justify-between items-center py-1 border-b border-dashed border-gray-300 text-xs font-mono">
+      <div class="flex items-center space-x-2">
+        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${
+          s.brain === 'DEVICE' ? 'bg-amber-100 text-amber-900' : 'bg-blue-100 text-blue-900'
+        }">${s.brain}</span>
+        <span class="truncate max-w-[130px]">${s.name}</span>
+      </div>
+      <div class="text-right">
+        <span>${s.ms}ms</span>
+      </div>
+    </div>
+  `
+    )
+    .join('');
+
+  return `
+    <div class="receipt-ticket bg-[#FAF8F5] text-[#14110F] p-5 shadow-2xl rounded-sm max-w-sm mx-auto font-mono text-xs border border-gray-300 relative">
+      <!-- Perforated top teeth -->
+      <div class="perforated-edge-top"></div>
+
+      <!-- Header -->
+      <div class="text-center pb-3 border-b border-black">
+        <div class="text-base font-black tracking-widest uppercase">BORDER RECEIPT</div>
+        <div class="text-[10px] text-gray-600 font-sans tracking-tight">Veil Customs Authority #BuildHybridAI</div>
+        <div class="text-[10px] text-gray-500 mt-1">${dateStr} UTC</div>
+        <div class="text-[9px] text-gray-400">ID: ${receipt.id}</div>
+      </div>
+
+      <!-- Brain Split Badge -->
+      <div class="my-3 py-2 px-3 bg-[#EAE4D9] rounded flex justify-between items-center text-xs font-bold">
+        <span>COMPUTE SPLIT:</span>
+        <span class="text-[#B3261E] font-black">${receipt.onDevicePercentage}% ON-DEVICE</span>
+      </div>
+
+      <!-- Steps Ledger -->
+      <div class="py-2">
+        <div class="text-[10px] uppercase font-bold text-gray-500 mb-1">Execution Steps Ledger:</div>
+        ${stepsRows}
+      </div>
+
+      <!-- Summary Metrics -->
+      <div class="py-2 mt-2 border-t border-black space-y-1 text-xs">
+        <div class="flex justify-between">
+          <span class="text-gray-600">Masked Vault Entities:</span>
+          <span class="font-bold">${receipt.maskedCount} items</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-gray-600">Outbound Chars Sent:</span>
+          <span class="font-bold">${receipt.charsSent} B</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-gray-600">Private Chars Kept:</span>
+          <span class="font-bold text-emerald-700">${receipt.charsKeptPrivate} B</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-gray-600">Customs Route:</span>
+          <span class="font-bold">${receipt.route}</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-gray-600">Gate Audit Outcome:</span>
+          <span class="font-bold text-[#B3261E]">${receipt.outcome}</span>
+        </div>
+      </div>
+
+      <!-- Closing Motto Line -->
+      <div class="mt-4 pt-3 border-t-2 border-dashed border-gray-400 text-center">
+        <div class="font-serif italic text-sm text-[#14110F] font-bold">
+          "${receipt.closingLine}"
+        </div>
+        <div class="text-[9px] text-gray-500 mt-2">
+          Verified with Firebase AI Logic hybrid boundary check.
+        </div>
+      </div>
+
+      <!-- Barcode simulation -->
+      <div class="mt-4 pt-2 text-center text-xs tracking-widest select-none opacity-70 font-mono">
+        ||| | |||| | |||||| || | |||| ||| ||||
+      </div>
+
+      <!-- Perforated bottom teeth -->
+      <div class="perforated-edge-bottom"></div>
+    </div>
+  `;
+}

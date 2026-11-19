@@ -1,0 +1,22 @@
+{
+  "name": "@veil/engine",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Framework-free privacy engine and hybrid inference pipeline for Veil",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "bench": "tsx bench/runBench.ts"
+  },
+  "dependencies": {
+    "firebase": "^11.0.0"
+  },
+  "devDependencies": {
+    "fast-check": "^3.23.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.5"
+  }
+}

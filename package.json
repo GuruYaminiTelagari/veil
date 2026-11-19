@@ -1,0 +1,20 @@
+{
+  "name": "veil",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Veil: Privacy-first hybrid inference architecture for BuildHybridAI 2026",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "test": "npm --workspace=@veil/engine test",
+    "bench": "npm --workspace=@veil/engine run bench",
+    "dev": "npm --workspace=@veil/web run dev"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  }
+}

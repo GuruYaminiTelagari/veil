@@ -1,0 +1,52 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // STRICT PRIVACY WHITELIST: Only metadata is allowed.
+    // Absolutely NO document text, prompt text, or vault keys may EVER be written to Firestore!
+    function isAllowedReceiptMetadata() {
+      let allowedKeys = [
+        'ts',
+        'caseFile',
+        'steps',
+        'masked',
+        'charsSent',
+        'route',
+        'outcome'
+      ];
+      return request.resource.data.keys().hasOnly(allowedKeys) &&
+             request.resource.data.ts is number &&
+             request.resource.data.caseFile is string &&
+             request.resource.data.masked is number &&
+             request.resource.data.charsSent is number &&
+             request.resource.data.route is string &&
+             request.resource.data.outcome is string &&
+             request.resource.data.steps is list;
+    }
+
+    match /users/{userId}/receipts/{receiptId} {
+      // Users can only read their own receipts
+      allow read: if isOwner(userId);
+
+      // Users can only write receipts containing whitelisted metadata fields
+      allow create: if isOwner(userId) && isAllowedReceiptMetadata();
+
+      // Receipts are immutable audit ledgers (no updates or deletes allowed)
+      allow update, delete: if false;
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

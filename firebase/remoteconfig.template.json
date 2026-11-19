@@ -1,0 +1,46 @@
+{
+  "parameters": {
+    "routing.cloud_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Global emergency kill switch to disable cloud inference and force small-brain quarantine",
+      "valueType": "BOOLEAN"
+    },
+    "routing.complexity_threshold": {
+      "defaultValue": {
+        "value": "600"
+      },
+      "description": "Character threshold above which offline heavy tasks route to the Pouch Queue",
+      "valueType": "NUMBER"
+    },
+    "routing.default_sensitivity": {
+      "defaultValue": {
+        "value": "Strict"
+      },
+      "description": "Default masking dial: Strict, Balanced, or Open",
+      "valueType": "STRING"
+    },
+    "prompt.version": {
+      "defaultValue": {
+        "value": "2026.11.1"
+      },
+      "description": "Active schema and prompt template version for hybrid reasoning",
+      "valueType": "STRING"
+    },
+    "packs.region_version": {
+      "defaultValue": {
+        "value": "US_EU_APAC_v1"
+      },
+      "description": "Regex and national ID validator rules pack",
+      "valueType": "STRING"
+    },
+    "limits.max_chunk_chars": {
+      "defaultValue": {
+        "value": "1500"
+      },
+      "description": "Document chunk size threshold triggering local map digests before cloud reduce",
+      "valueType": "NUMBER"
+    }
+  }
+}

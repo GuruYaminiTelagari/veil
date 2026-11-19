@@ -1,0 +1,26 @@
+CONSULTING SERVICES & INTELLECTUAL PROPERTY ASSIGNMENT AGREEMENT
+================================================================================
+This Agreement is entered into as of November 12, 2026, by and between:
+COMPANY: Apex Dynamics Inc., a Delaware corporation ("Company"), having its principal office at 450 Lexington Ave, New York, NY 10017; and
+CONSULTANT: Julian Mercer ("Consultant"), individual residing at 742 Evergreen Terrace, Seattle, WA 98101.
+SSN / Tax ID: 412-89-2041 | Email: julian.mercer@innovate-cloud.io | Phone: (555) 782-9912.
+================================================================================
+
+1. ENGAGEMENT AND COMPENSATION:
+Company hereby retains Consultant to perform architectural design services. Company agrees to pay Consultant a monthly fixed retainer of $18,500.00 USD, payable via ACH to Chase Account #492810291, Routing #021000021.
+
+2. INTELLECTUAL PROPERTY ASSIGNMENT:
+Consultant hereby assigns to Company all worldwide rights, title, and interest in and to any and all inventions, code, workflows, trade secrets, and proprietary documentation developed during the term of engagement.
+
+3. RESTRICTIVE COVENANTS (NON-COMPETE):
+During the term of this Agreement and for a period of thirty-six (36) months thereafter, Consultant shall not directly or indirectly engage in, perform services for, consult with, or own interest in any competing enterprise within North America, Europe, or the Asia-Pacific region.
+
+4. INDEMNIFICATION AND UNLIMITED LIABILITY:
+Consultant agrees to defend, indemnify, and hold harmless Company and its affiliates from and against any and all claims, damages, liabilities, losses, and legal fees arising out of any breach of representations, without monetary limitation or damage cap.
+
+5. TERMINATION:
+Company may terminate this Agreement without cause upon five (5) business days written notice to julian.mercer@innovate-cloud.io.
+
+IN WITNESS WHEREOF, the parties execute this Agreement:
+Apex Dynamics Inc. by: Victoria Sterling, Chief Legal Officer
+Consultant: Julian Mercer

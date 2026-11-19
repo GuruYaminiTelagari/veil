@@ -1,0 +1,32 @@
+METROPOLITAN GENERAL HEALTH SYSTEM
+CLINICAL LABORATORY SERVICES — CONFIDENTIAL PATIENT RECORD
+================================================================================
+PATIENT NAME: Eleanor Vance                 DOB: 04/18/1982
+MRN: 9482-10492-X                           GENDER: Female
+ATTENDING PHYSICIAN: Dr. Robert Sterling, MD    FACILITY: Metro Health North
+COLLECTION DATE: 2026-10-14 07:45 AM        ORDER ID: ORD-2026-88192
+PHONE: (555) 234-8901                       INSURANCE ID: BCBS-NY-90238102
+================================================================================
+
+COMPREHENSIVE METABOLIC & HEMATOLOGY PANEL:
+
+Test Description            Observed Value    Reference Interval    Flag
+--------------------------------------------------------------------------------
+White Blood Cell (WBC)      6.8 x10^3/uL      4.0 - 11.0 x10^3/uL   NORMAL
+Red Blood Cell (RBC)        4.42 x10^6/uL     4.00 - 5.20 x10^6/uL  NORMAL
+Hemoglobin                  13.6 g/dL         12.0 - 16.0 g/dL      NORMAL
+Platelets                   245 x10^3/uL      150 - 450 x10^3/uL    NORMAL
+Fasting Blood Glucose       138 mg/dL         70 - 99 mg/dL         HIGH [!]
+Hemoglobin A1c              6.8 %             < 5.7 %               ELEVATED [!]
+Serum Creatinine            0.92 mg/dL        0.50 - 1.10 mg/dL     NORMAL
+Estimated GFR (eGFR)        88 mL/min/1.73m2  > 60 mL/min/1.73m2    NORMAL
+Total Cholesterol           224 mg/dL         < 200 mg/dL           BORDERLINE
+LDL Cholesterol             142 mg/dL         < 100 mg/dL           HIGH [!]
+HDL Cholesterol             52 mg/dL          > 50 mg/dL            NORMAL
+Triglycerides               175 mg/dL         < 150 mg/dL           BORDERLINE
+
+CLINICAL IMPRESSION:
+Laboratory indicators show impaired fasting glycemic control and elevated LDL fractions.
+Recommended consultation with primary physician Dr. Robert Sterling regarding dietary
+adjustments or potential initiation of metformin therapy.
+Direct laboratory inquiries: lab-results@metrohealth.example.com or call (555) 234-8900.
