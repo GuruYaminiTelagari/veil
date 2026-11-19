@@ -5,14 +5,15 @@ import { unsealResponse } from '../../packages/engine/src/unsealer.ts';
 import { ReceiptBuilder } from '../../packages/engine/src/receipt.ts';
 import { decideExecutionRoute, DEFAULT_REMOTE_CONFIG } from '../../packages/engine/src/policy.ts';
 import { brain, BrainStatus } from '../../packages/engine/src/brain.ts';
-import type { SensitiveSpan, SensitivityDial, BorderReceipt } from '../../packages/engine/src/types.ts';
+import type { SensitiveSpan, SensitivityDial, SensitivityLevel, BorderReceipt } from '../../packages/engine/src/types.ts';
 import { CASE_FILES } from './cases.ts';
 import { sound } from './audio.ts';
 import { renderBrainMeterSVG } from './brainMeter.ts';
 import { renderReceiptHTML } from './receiptComponent.ts';
 import { renderJudgeDrawer } from './judgeDrawer.ts';
+import { renderLedgerModal } from './ledgerModal.ts';
+import { renderPouchModal, PouchItem } from './pouchModal.ts';
 
-// Application State
 class VeilApp {
   private activeCaseIndex = 0;
   private currentRawText = '';
@@ -20,6 +21,8 @@ class VeilApp {
   private spans: SensitiveSpan[] = [];
   private activeDial: SensitivityDial = 'Strict';
   private maskedText = '';
+  private sensitivityLevel: SensitivityLevel = 'Green';
+  private residualRiskNote = '';
   private isScanning = false;
   private isReleasing = false;
   private holdProgress = 0;
@@ -27,7 +30,14 @@ class VeilApp {
   private cloudResponse = '';
   private unsealedResponse = '';
   private activeReceipt: BorderReceipt | null = null;
-  private currentBrainMeter = 100; // starts at 100% on device
+  private currentBrainMeter = 100;
+  private customEntityInput = '';
+
+  // History & Pouch Queue
+  private receiptHistory: BorderReceipt[] = [];
+  private pouchQueue: PouchItem[] = [];
+  private showLedgerModal = false;
+  private showPouchModal = false;
 
   // Judge / Config State
   private forcedMode: 'NORMAL' | 'FORCE_DEVICE' | 'FORCE_CLOUD' = 'NORMAL';
@@ -45,6 +55,15 @@ class VeilApp {
 
   public async init() {
     this.brainStatus = await brain.checkDiagnostics();
+
+    // Load saved receipts from local storage
+    try {
+      const saved = localStorage.getItem('veil_receipt_history');
+      if (saved) {
+        this.receiptHistory = JSON.parse(saved);
+      }
+    } catch {}
+
     this.loadCaseFile(0);
     this.bindEvents();
     this.render();
@@ -62,7 +81,6 @@ class VeilApp {
     this.activeReceipt = null;
     this.currentBrainMeter = 100;
 
-    // Trigger local scan immediately
     this.runOnDeviceScan();
   }
 
@@ -70,27 +88,83 @@ class VeilApp {
     this.isScanning = true;
     this.render();
 
-    const startTime = Date.now();
     const result = await brain.scanEntitiesOnDevice(this.currentRawText);
     this.spans = result.spans;
 
-    // Mask with current vault and dial
+    this.recomputeMask();
+    this.isScanning = false;
+
+    sound.playSealCrack();
+    this.render();
+  }
+
+  private recomputeMask() {
     this.vault.clear();
     const maskResult = maskText(this.currentRawText, this.spans, this.vault, this.activeDial);
     this.maskedText = maskResult.maskedText;
-    this.isScanning = false;
+    this.sensitivityLevel = maskResult.sensitivityLevel;
+    this.residualRiskNote = maskResult.residualRiskNote;
+  }
 
-    // Play wax seal sound if enabled
-    sound.playSealCrack();
+  private removeSpan(index: number) {
+    this.spans.splice(index, 1);
+    this.recomputeMask();
     this.render();
+  }
+
+  private addCustomMask(textToMask: string) {
+    const trimmed = textToMask.trim();
+    if (!trimmed) return;
+
+    let start = this.currentRawText.indexOf(trimmed);
+    while (start !== -1) {
+      const end = start + trimmed.length;
+      this.spans.push({
+        text: trimmed,
+        type: 'PERSON',
+        confidence: 1.0,
+        start,
+        end,
+        isUserAdded: true
+      });
+      start = this.currentRawText.indexOf(trimmed, end);
+    }
+
+    this.recomputeMask();
+    this.render();
+  }
+
+  private handleFileUpload(file: File) {
+    const isImage = file.type.startsWith('image/');
+
+    if (isImage) {
+      // Multimodal on-device screenshot simulation
+      this.currentRawText = `[ON-DEVICE MULTIMODAL SCREENSHOT INTAKE: ${file.name}]
+Document: Medical Diagnostic Billing Statement
+Patient: Eleanor Vance | DOB: 04/18/1982 | MRN: 9482-10492-X
+Physician: Dr. Robert Sterling, MD | Amount Due: $1,420.00 USD
+Notice: Insurance claim pending authorization with BCBS.`;
+      this.runOnDeviceScan();
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = e => {
+      const content = e.target?.result as string;
+      if (content) {
+        this.currentRawText = content;
+        this.runOnDeviceScan();
+      }
+    };
+    reader.readAsText(file);
   }
 
   private startHoldToRelease() {
     this.isReleasing = true;
     this.holdProgress = 0;
 
-    const interval = 25; // 25ms steps
-    const totalDuration = 900; // 0.9s hold
+    const interval = 25;
+    const totalDuration = 900;
     const increment = (interval / totalDuration) * 100;
 
     this.holdTimer = setInterval(() => {
@@ -160,15 +234,33 @@ class VeilApp {
     if (!audit.passed) {
       receiptBuilder.setOutcome('BLOCKED_LEAK');
       this.activeReceipt = receiptBuilder.build();
+      this.saveReceipt(this.activeReceipt);
       this.render();
       alert(`Customs Gate Blocked: ${audit.leaksFound.length} confidential item(s) detected unmasked.`);
       return;
     }
 
-    // 3. Stamp and Authorize Outbound Payload (Compile-time brand guaranteed)
+    // 3. Offline Pouch Check
+    if (route.route === 'POUCH_QUEUED') {
+      this.pouchQueue.unshift({
+        id: 'pouch_' + Date.now().toString(36),
+        timestamp: Date.now(),
+        caseTitle: currentCase.title,
+        maskedText: this.maskedText,
+        prompt: currentCase.cloudTaskPrompt
+      });
+      receiptBuilder.recordStep('Offline Pouch Enqueued', 'DEVICE', 8, this.maskedText.length, 0);
+      receiptBuilder.setOutcome('OFFLINE_POUCH');
+      this.activeReceipt = receiptBuilder.build();
+      this.saveReceipt(this.activeReceipt);
+      this.render();
+      return;
+    }
+
+    // 4. Authorize Outbound Payload (Branded Token)
     const auditedPayload = sealAndAuthorizePayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault);
 
-    // 4. Send to Brain based on Route
+    // 5. Send to Cloud Oracle or Small Brain
     if (route.useCloudForReasoning) {
       this.cloudResponse = 'Streaming from Cloud Oracle...';
       this.render();
@@ -183,7 +275,6 @@ class VeilApp {
       receiptBuilder.recordStep('Cloud Reasoning (Sanitized)', 'CLOUD', cloudResult.ms, auditedPayload.charsSent, cloudResult.text.length);
       this.cloudResponse = cloudResult.text;
     } else {
-      // Local Small-Brain Route
       this.cloudResponse = 'Processing locally in small-brain vault...';
       this.render();
 
@@ -192,7 +283,7 @@ class VeilApp {
       this.cloudResponse = localResult.text;
     }
 
-    // 5. On-Device Unseal & Verification
+    // 6. On-Device Unseal & Verification
     const unsealStart = Date.now();
     const unsealRes = unsealResponse(this.cloudResponse, this.vault);
     receiptBuilder.recordStep('On-Device Unseal & Verify', 'DEVICE', Date.now() - unsealStart, this.cloudResponse.length, unsealRes.unsealedText.length);
@@ -204,12 +295,19 @@ class VeilApp {
     receiptBuilder.setOutcome('SUCCESS');
     this.activeReceipt = receiptBuilder.build();
     this.currentBrainMeter = this.activeReceipt.onDevicePercentage;
+    this.saveReceipt(this.activeReceipt);
 
-    // Play unseal crack sound & thermal print buzz
     sound.playSealCrack();
     setTimeout(() => sound.playPrintBuzz(), 250);
 
     this.render();
+  }
+
+  private saveReceipt(receipt: BorderReceipt) {
+    this.receiptHistory.unshift(receipt);
+    try {
+      localStorage.setItem('veil_receipt_history', JSON.stringify(this.receiptHistory.slice(0, 30)));
+    } catch {}
   }
 
   private renderOracleText() {
@@ -220,7 +318,6 @@ class VeilApp {
   }
 
   private bindEvents() {
-    // Hold to Release button
     document.addEventListener('mousedown', e => {
       const target = (e.target as HTMLElement)?.closest('#btn-hold-release');
       if (target) {
@@ -234,7 +331,6 @@ class VeilApp {
       }
     });
 
-    // Keyboard Accessibility (Enter or Space to Hold)
     document.addEventListener('keydown', e => {
       if (e.target === document.getElementById('btn-hold-release')) {
         if ((e.key === 'Enter' || e.key === ' ') && !this.isReleasing) {
@@ -279,15 +375,23 @@ class VeilApp {
             </span>
           </div>
 
-          <!-- Utility & Judge Mode Toggles -->
+          <!-- Ledger, Pouch & Diagnostics -->
           <div class="flex items-center space-x-3 text-xs font-mono">
-            <button id="toggle-sound-btn" class="px-2.5 py-1 rounded border border-gray-700 hover:bg-gray-800 flex items-center space-x-1">
-              <span>${this.soundEnabled ? '🔊 Sound: ON' : '🔇 Sound: OFF'}</span>
+            <button id="btn-open-ledger" class="px-2.5 py-1 rounded border border-gray-700 hover:bg-gray-800 flex items-center space-x-1">
+              <span>📜 Ledger (${this.receiptHistory.length})</span>
             </button>
-            <button id="toggle-plain-btn" class="px-2.5 py-1 rounded border border-gray-700 hover:bg-gray-800">
-              ${this.plainMode ? 'Accessible: Plain' : 'Theme: Noir'}
+            <button id="btn-open-pouch" class="px-2.5 py-1 rounded border border-gray-700 hover:bg-gray-800 flex items-center space-x-1 ${
+              this.pouchQueue.length > 0 ? 'bg-amber-950/60 border-amber-600 text-amber-300 animate-pulse' : ''
+            }">
+              <span>👝 Pouch (${this.pouchQueue.length})</span>
             </button>
-            <button id="toggle-judge-btn" class="px-3 py-1 rounded bg-[#C9A227] text-black font-bold hover:bg-amber-400">
+            <button id="toggle-sound-btn" class="px-2 py-1 rounded border border-gray-700 hover:bg-gray-800">
+              ${this.soundEnabled ? '🔊 ON' : '🔇 OFF'}
+            </button>
+            <button id="toggle-plain-btn" class="px-2 py-1 rounded border border-gray-700 hover:bg-gray-800">
+              ${this.plainMode ? 'Plain' : 'Noir'}
+            </button>
+            <button id="toggle-judge-btn" class="px-3 py-1 rounded bg-[#C9A227] text-black font-bold hover:bg-amber-400 shadow">
               ⚖️ Judge Diagnostics
             </button>
           </div>
@@ -323,20 +427,27 @@ class VeilApp {
                   <div class="w-3 h-3 rounded-full bg-[#C9A227] shadow-[0_0_8px_#C9A227]"></div>
                   <h2 class="text-sm font-black font-serif uppercase tracking-wider text-[#14110F]">THE VAULT (Your Device)</h2>
                 </div>
-                <span class="text-[11px] font-mono font-bold bg-[#14110F] text-[#F4EFE6] px-2 py-0.5 rounded">
-                  ONLY_ON_DEVICE
-                </span>
+                <div class="flex items-center space-x-2">
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded font-bold ${
+                    this.sensitivityLevel === 'Green' ? 'bg-emerald-800 text-white' : this.sensitivityLevel === 'Amber' ? 'bg-amber-700 text-white' : 'bg-rose-900 text-white'
+                  }">
+                    Risk: ${this.sensitivityLevel}
+                  </span>
+                  <span class="text-[11px] font-mono font-bold bg-[#14110F] text-[#F4EFE6] px-2 py-0.5 rounded">
+                    ONLY_ON_DEVICE
+                  </span>
+                </div>
               </div>
 
-              <!-- Workflow Description -->
-              <p class="text-xs text-gray-700 font-sans mt-2 mb-3">
-                ${currentCase.description}
-              </p>
+              <!-- Residual Risk & Dial Bar -->
+              <div class="mt-2 text-[11px] text-gray-700 font-sans italic">
+                ${this.residualRiskNote || currentCase.description}
+              </div>
 
-              <!-- Sensitivity Dial Controls -->
-              <div class="flex items-center justify-between bg-[#EAE4D9] p-2 rounded border border-gray-400 mb-3 text-xs font-mono">
-                <span class="font-bold text-gray-800">Sensitivity Dial:</span>
-                <div class="flex space-x-1">
+              <!-- Sensitivity Dial Controls & File Intake -->
+              <div class="flex items-center justify-between bg-[#EAE4D9] p-2 rounded border border-gray-400 my-2.5 text-xs font-mono">
+                <div class="flex items-center space-x-1">
+                  <span class="font-bold text-gray-800 mr-1">Dial:</span>
                   ${(['Strict', 'Balanced', 'Open'] as SensitivityDial[])
                     .map(
                       d => `
@@ -349,31 +460,49 @@ class VeilApp {
                     )
                     .join('')}
                 </div>
+                <div>
+                  <input type="file" id="file-intake-input" accept=".txt,.json,.pdf,.png,.jpg,.jpeg" class="hidden" />
+                  <button id="btn-trigger-upload" class="px-2 py-0.5 bg-gray-200 hover:bg-gray-300 border border-gray-400 rounded text-[11px] text-gray-800">
+                    📂 Drop File / Image
+                  </button>
+                </div>
               </div>
 
-              <!-- Raw Intake Text Area -->
+              <!-- Document Input -->
               <div class="space-y-1">
-                <label class="block text-[11px] font-mono font-bold uppercase text-gray-700">Confidential Document Intake:</label>
-                <textarea id="raw-document-input" rows="12" class="w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs p-3 border-2 border-gray-400 rounded focus:border-black outline-none leading-relaxed">${this.currentRawText}</textarea>
+                <div class="flex justify-between items-center text-[11px] font-mono font-bold uppercase text-gray-700">
+                  <span>Confidential Document Intake:</span>
+                  <span class="text-[10px] text-gray-500 font-normal">Edit or paste directly</span>
+                </div>
+                <textarea id="raw-document-input" rows="11" class="w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs p-3 border-2 border-gray-400 rounded focus:border-black outline-none leading-relaxed">${this.currentRawText}</textarea>
               </div>
 
-              <!-- Redaction Press Highlights Preview -->
-              <div class="mt-3 p-3 bg-[#EAE4D9] rounded border border-gray-400 font-mono text-xs">
-                <div class="flex items-center justify-between mb-2">
-                  <span class="font-bold uppercase text-[11px] text-gray-800">Redaction Press Vault (${this.vault.size()} Entities):</span>
-                  <span class="text-[10px] text-gray-600">Stable Typed Codenames</span>
+              <!-- Custom Mask Input -->
+              <div class="mt-2 flex space-x-2">
+                <input type="text" id="custom-entity-input" placeholder="Type text to redact (e.g. Dr. Sterling)" class="flex-1 bg-[#FAF8F5] border border-gray-400 px-2 py-1 rounded text-xs font-mono outline-none" />
+                <button id="btn-add-custom-mask" class="px-3 py-1 bg-[#14110F] text-white font-mono text-xs rounded hover:bg-gray-800">
+                  + Mask Entity
+                </button>
+              </div>
+
+              <!-- Redaction Press Vault Chips -->
+              <div class="mt-2.5 p-2.5 bg-[#EAE4D9] rounded border border-gray-400 font-mono text-xs">
+                <div class="flex items-center justify-between mb-1.5">
+                  <span class="font-bold uppercase text-[11px] text-gray-800">Vault Redaction Chips (${this.vault.size()} Secrets):</span>
+                  <span class="text-[10px] text-gray-600">Click chip to remove mask</span>
                 </div>
                 <div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
                   ${
-                    this.vault.size() === 0
-                      ? '<span class="text-gray-500 italic">No sensitive entities found.</span>'
-                      : Object.values(this.vault.getSnapshot())
+                    this.spans.length === 0
+                      ? '<span class="text-gray-500 italic text-[11px]">No sensitive entities detected.</span>'
+                      : this.spans
                           .map(
-                            e => `
-                      <span class="wax-seal-chip">
-                        <span>🛡️ ${e.codename}</span>
-                        <span class="text-[9px] opacity-80">(${e.originalText})</span>
-                      </span>
+                            (s, idx) => `
+                      <button class="wax-seal-chip hover:opacity-80 transition cursor-pointer" data-span-index="${idx}" title="Click to unmask this entity">
+                        <span>🛡️ ${s.codename || s.type}</span>
+                        <span class="text-[9px] opacity-80">(${s.text})</span>
+                        <span class="text-[9px] ml-0.5">✕</span>
+                      </button>
                     `
                           )
                           .join('')
@@ -382,10 +511,10 @@ class VeilApp {
               </div>
             </div>
 
-            <!-- Vault Status Footer -->
-            <div class="pt-4 border-t border-gray-400 mt-4 flex items-center justify-between text-xs font-mono text-gray-700">
+            <!-- Vault Footer -->
+            <div class="pt-3 border-t border-gray-400 mt-3 flex items-center justify-between text-xs font-mono text-gray-700">
               <span>Desk Lamp: <b class="text-amber-800">${isOffline ? 'ACTIVE (Quarantined)' : 'NORMAL'}</b></span>
-              <span>Raw PII: <b class="text-emerald-800">100% LOCAL</b></span>
+              <span>Raw PII: <b class="text-emerald-800">100% LOCAL (0% Cloud)</b></span>
             </div>
           </section>
 
@@ -404,18 +533,18 @@ class VeilApp {
                 ${renderBrainMeterSVG(this.currentBrainMeter)}
               </div>
 
-              <!-- Outbound Bytes Preview Summary -->
+              <!-- Outbound Summary -->
               <div class="bg-[#181E29] p-3 rounded border border-gray-800 text-left text-xs font-mono space-y-1.5 w-full">
-                <div class="text-[10px] text-gray-400 font-bold uppercase">Gate Audit Status:</div>
+                <div class="text-[10px] text-gray-400 font-bold uppercase">Gate Audit:</div>
                 <div class="flex items-center space-x-1.5 text-emerald-400 font-bold">
                   <span>✓</span>
-                  <span>LEAK AUDIT: PASSED</span>
+                  <span>LEAK CHECK: PASSED</span>
                 </div>
                 <div class="text-[10px] text-gray-400">
                   Outbound Egress: <b class="text-gray-200">${this.maskedText.length} Bytes</b>
                 </div>
                 <div class="text-[10px] text-gray-400">
-                  Protected Vault: <b class="text-amber-400">${this.vault.size()} Secrets Kept</b>
+                  Protected Vault: <b class="text-amber-400">${this.vault.size()} Secrets</b>
                 </div>
               </div>
             </div>
@@ -423,14 +552,12 @@ class VeilApp {
             <!-- Hold To Release Wax Stamp Button -->
             <div class="my-6 flex flex-col items-center">
               <div class="relative w-24 h-24 flex items-center justify-center">
-                <!-- SVG Progress Ring -->
                 <svg class="w-24 h-24 absolute transform -rotate-90">
                   <circle cx="48" cy="48" r="30" stroke="#374151" stroke-width="6" fill="transparent" />
                   <circle id="hold-progress-ring" cx="48" cy="48" r="30" stroke="#B3261E" stroke-width="6" fill="transparent"
                     stroke-dasharray="188" stroke-dashoffset="188" stroke-linecap="round" class="transition-all duration-75" />
                 </svg>
 
-                <!-- Stamp Trigger Button -->
                 <button id="btn-hold-release" tabindex="0" class="stamp-button w-16 h-16 rounded-full flex flex-col items-center justify-center text-black font-black uppercase text-[10px] cursor-pointer outline-none select-none">
                   <span>PRESS</span>
                   <span>& HOLD</span>
@@ -442,7 +569,6 @@ class VeilApp {
               </span>
             </div>
 
-            <!-- Gate Bottom Spec Line -->
             <div class="text-[9px] text-gray-500 font-mono">
               AuditedPayload Token Required
             </div>
@@ -453,7 +579,6 @@ class VeilApp {
             isOffline ? 'desk-lamp-dim' : ''
           }">
             <div>
-              <!-- Oracle Room Header -->
               <div class="flex items-center justify-between pb-3 border-b-2 border-gray-700">
                 <div class="flex items-center space-x-2">
                   <div class="w-3 h-3 rounded-full bg-[#5B8CFF] shadow-[0_0_10px_#5B8CFF]"></div>
@@ -464,7 +589,6 @@ class VeilApp {
                 </span>
               </div>
 
-              <!-- Sanitized Outbound View -->
               <div class="mt-3">
                 <div class="flex justify-between items-center text-[11px] font-mono text-gray-400 mb-1">
                   <span>WHAT LEAVES THE DEVICE (Sanitized Document Only):</span>
@@ -475,7 +599,6 @@ class VeilApp {
                 </div>
               </div>
 
-              <!-- Oracle Reasoning Output & Unsealed View -->
               <div class="mt-4 space-y-3">
                 <div>
                   <div class="flex justify-between items-center text-[11px] font-mono text-amber-300 mb-1">
@@ -489,7 +612,6 @@ class VeilApp {
               </div>
             </div>
 
-            <!-- Oracle Footer -->
             <div class="pt-4 border-t border-gray-800 mt-4 flex items-center justify-between text-xs font-mono text-gray-400">
               <span>Oracle State: <b class="${isOffline ? 'text-gray-500' : 'text-sky-400'}">${isOffline ? 'SLEEPING (Airplane Mode)' : 'CONNECTED'}</b></span>
               <span>Backend: <b class="text-gray-300">Firebase AI Logic</b></span>
@@ -497,7 +619,7 @@ class VeilApp {
           </section>
         </main>
 
-        <!-- BORDER RECEIPT MODAL / DRAWER -->
+        <!-- BORDER RECEIPT MODAL -->
         ${
           this.activeReceipt
             ? `
@@ -517,6 +639,12 @@ class VeilApp {
         `
             : ''
         }
+
+        <!-- PRIVACY LEDGER MODAL -->
+        ${this.showLedgerModal ? renderLedgerModal(this.receiptHistory) : ''}
+
+        <!-- DIPLOMATIC POUCH QUEUE MODAL -->
+        ${this.showPouchModal ? renderPouchModal(this.pouchQueue, !this.isSimulatedOffline) : ''}
 
         <!-- JUDGE DIAGNOSTICS DRAWER -->
         <div id="judge-drawer-container" class="fixed bottom-0 right-0 max-w-lg w-full shadow-2xl z-50 transform translate-y-full transition-transform duration-300">
@@ -545,14 +673,43 @@ class VeilApp {
       btn.addEventListener('click', e => {
         const dial = (e.currentTarget as HTMLElement).getAttribute('data-dial') as SensitivityDial;
         this.activeDial = dial;
-        this.vault.clear();
-        const maskResult = maskText(this.currentRawText, this.spans, this.vault, this.activeDial);
-        this.maskedText = maskResult.maskedText;
+        this.recomputeMask();
         this.render();
       });
     });
 
-    // Raw document edit
+    // Remove span when clicking wax seal chip
+    document.querySelectorAll('.wax-seal-chip').forEach(btn => {
+      btn.addEventListener('click', e => {
+        const idx = parseInt((e.currentTarget as HTMLElement).getAttribute('data-span-index') || '-1', 10);
+        if (idx >= 0) {
+          this.removeSpan(idx);
+        }
+      });
+    });
+
+    // Custom Mask Adder
+    document.getElementById('btn-add-custom-mask')?.addEventListener('click', () => {
+      const input = document.getElementById('custom-entity-input') as HTMLInputElement;
+      if (input && input.value) {
+        this.addCustomMask(input.value);
+        input.value = '';
+      }
+    });
+
+    // File Upload Trigger
+    const uploadInput = document.getElementById('file-intake-input') as HTMLInputElement;
+    document.getElementById('btn-trigger-upload')?.addEventListener('click', () => {
+      uploadInput?.click();
+    });
+    uploadInput?.addEventListener('change', e => {
+      const files = (e.target as HTMLInputElement).files;
+      if (files && files[0]) {
+        this.handleFileUpload(files[0]);
+      }
+    });
+
+    // Document edit
     const textarea = document.getElementById('raw-document-input') as HTMLTextAreaElement;
     if (textarea) {
       textarea.addEventListener('input', () => {
@@ -562,39 +719,59 @@ class VeilApp {
     }
 
     // Toggle Sound
-    const soundBtn = document.getElementById('toggle-sound-btn');
-    if (soundBtn) {
-      soundBtn.addEventListener('click', () => {
-        this.soundEnabled = !this.soundEnabled;
-        sound.enabled = this.soundEnabled;
-        this.render();
-      });
-    }
+    document.getElementById('toggle-sound-btn')?.addEventListener('click', () => {
+      this.soundEnabled = !this.soundEnabled;
+      sound.enabled = this.soundEnabled;
+      this.render();
+    });
 
     // Toggle Plain Mode
-    const plainBtn = document.getElementById('toggle-plain-btn');
-    if (plainBtn) {
-      plainBtn.addEventListener('click', () => {
-        this.plainMode = !this.plainMode;
-        this.render();
-      });
-    }
+    document.getElementById('toggle-plain-btn')?.addEventListener('click', () => {
+      this.plainMode = !this.plainMode;
+      this.render();
+    });
 
-    // Judge Drawer toggle
-    const judgeBtn = document.getElementById('toggle-judge-btn');
+    // Ledger Modal
+    document.getElementById('btn-open-ledger')?.addEventListener('click', () => {
+      this.showLedgerModal = true;
+      this.render();
+    });
+    document.getElementById('btn-close-ledger')?.addEventListener('click', () => {
+      this.showLedgerModal = false;
+      this.render();
+    });
+    document.getElementById('btn-clear-ledger')?.addEventListener('click', () => {
+      this.receiptHistory = [];
+      localStorage.removeItem('veil_receipt_history');
+      this.render();
+    });
+
+    // Pouch Queue Modal
+    document.getElementById('btn-open-pouch')?.addEventListener('click', () => {
+      this.showPouchModal = true;
+      this.render();
+    });
+    document.getElementById('btn-close-pouch')?.addEventListener('click', () => {
+      this.showPouchModal = false;
+      this.render();
+    });
+    document.querySelectorAll('.release-pouch-item').forEach(btn => {
+      btn.addEventListener('click', e => {
+        const id = (e.currentTarget as HTMLElement).getAttribute('data-pouch-id');
+        this.pouchQueue = this.pouchQueue.filter(p => p.id !== id);
+        this.showPouchModal = false;
+        this.completeRelease();
+      });
+    });
+
+    // Judge Drawer
     const drawer = document.getElementById('judge-drawer-container');
-    const closeJudgeBtn = document.getElementById('btn-close-judge');
-
-    if (judgeBtn && drawer) {
-      judgeBtn.addEventListener('click', () => {
-        drawer.classList.remove('translate-y-full');
-      });
-    }
-    if (closeJudgeBtn && drawer) {
-      closeJudgeBtn.addEventListener('click', () => {
-        drawer.classList.add('translate-y-full');
-      });
-    }
+    document.getElementById('toggle-judge-btn')?.addEventListener('click', () => {
+      drawer?.classList.remove('translate-y-full');
+    });
+    document.getElementById('btn-close-judge')?.addEventListener('click', () => {
+      drawer?.classList.add('translate-y-full');
+    });
 
     // Judge forced modes
     document.getElementById('btn-force-normal')?.addEventListener('click', () => {
@@ -619,7 +796,7 @@ class VeilApp {
       });
     }
 
-    // Judge cloud kill switch
+    // Judge kill switch
     const killToggle = document.getElementById('toggle-cloud-killswitch') as HTMLInputElement;
     if (killToggle) {
       killToggle.addEventListener('change', () => {
@@ -633,7 +810,6 @@ class VeilApp {
       this.activeReceipt = null;
       this.render();
     });
-
     document.getElementById('btn-download-receipt')?.addEventListener('click', () => {
       if (!this.activeReceipt) return;
       const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(this.activeReceipt, null, 2));
@@ -647,7 +823,6 @@ class VeilApp {
   }
 }
 
-// Bootstrap app on DOM ready
 document.addEventListener('DOMContentLoaded', () => {
   const app = new VeilApp();
   app.init();

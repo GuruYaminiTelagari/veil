@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Veil — Hybrid Privacy Vault",
+  "version": "1.0.0",
+  "description": "On-device privacy vault & hybrid inference for #BuildHybridAI 2026. The cloud thinks. Your device keeps the secrets.",
+  "permissions": [
+    "sidePanel",
+    "contextMenus",
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "action": {
+    "default_title": "Open Veil Privacy Vault"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  }
+}
