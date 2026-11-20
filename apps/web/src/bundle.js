@@ -1210,6 +1210,7 @@ class VeilApp {
 
     this.receiptHistory = [];
     this.pouchQueue = [];
+    this.unmaskedSpans = [];
     this.showLedgerModal = false;
     this.showPouchModal = false;
 
@@ -1245,6 +1246,7 @@ class VeilApp {
     this.currentRawText = currentCase.defaultInput;
     this.vault.clear();
     this.spans = [];
+    this.unmaskedSpans = [];
     this.maskedText = '';
     this.cloudResponse = '';
     this.unsealedResponse = '';
@@ -1259,6 +1261,7 @@ class VeilApp {
 
     const result = await brain.scanEntitiesOnDevice(this.currentRawText);
     this.spans = result.spans;
+    this.unmaskedSpans = [];
     this.recomputeMask();
     this.isScanning = false;
 
@@ -1275,7 +1278,19 @@ class VeilApp {
   }
 
   removeSpan(index) {
-    this.spans.splice(index, 1);
+    const removed = this.spans.splice(index, 1)[0];
+    if (removed) {
+      this.unmaskedSpans.push(removed);
+    }
+    this.recomputeMask();
+    this.render();
+  }
+
+  restoreSpan(index) {
+    const restored = this.unmaskedSpans.splice(index, 1)[0];
+    if (restored) {
+      this.spans.push(restored);
+    }
     this.recomputeMask();
     this.render();
   }
@@ -1613,7 +1628,10 @@ Notice: Insurance claim pending authorization with BCBS.`;
               <div class="mt-2.5 p-2.5 bg-[#EAE4D9] rounded border border-gray-400 font-mono text-xs">
                 <div class="flex items-center justify-between mb-1.5">
                   <span class="font-bold uppercase text-[11px] text-gray-800">Vault Redaction Chips (${this.vault.size()} Secrets):</span>
-                  <span class="text-[10px] text-gray-600">Click chip to remove mask</span>
+                  <div class="flex items-center space-x-2">
+                    <span class="text-[10px] text-gray-600">Click to unmask</span>
+                    <button id="btn-restore-all-masks" class="text-[10px] text-amber-900 font-bold hover:underline cursor-pointer">🔄 Restore All</button>
+                  </div>
                 </div>
                 <div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
                   ${
@@ -1628,6 +1646,20 @@ Notice: Insurance claim pending authorization with BCBS.`;
                       `).join('')
                   }
                 </div>
+
+                ${this.unmaskedSpans.length > 0 ? `
+                  <div class="mt-2 pt-2 border-t border-gray-400/60">
+                    <div class="text-[10px] text-gray-700 font-bold mb-1">Unmasked Entities (Click to re-shield):</div>
+                    <div class="flex flex-wrap gap-1 max-h-16 overflow-y-auto">
+                      ${this.unmaskedSpans.map((s, idx) => `
+                        <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[10px] transition cursor-pointer flex items-center space-x-1" data-restore-index="${idx}" title="Click to put this back into the vault">
+                          <span>+ Re-shield:</span>
+                          <span class="font-bold">${s.text}</span>
+                        </button>
+                      `).join('')}
+                    </div>
+                  </div>
+                ` : ''}
               </div>
             </div>
 
@@ -1785,6 +1817,19 @@ Notice: Insurance claim pending authorization with BCBS.`;
         const idx = parseInt(e.currentTarget.getAttribute('data-span-index') || '-1', 10);
         if (idx >= 0) this.removeSpan(idx);
       });
+    });
+
+    // Re-shield unmasked items
+    document.querySelectorAll('[data-restore-index]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        const idx = parseInt(e.currentTarget.getAttribute('data-restore-index') || '-1', 10);
+        if (idx >= 0) this.restoreSpan(idx);
+      });
+    });
+
+    // Restore All Masks
+    document.getElementById('btn-restore-all-masks')?.addEventListener('click', () => {
+      this.runOnDeviceScan();
     });
 
     document.getElementById('btn-add-custom-mask')?.addEventListener('click', () => {
