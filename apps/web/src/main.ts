@@ -54,6 +54,8 @@ class VeilApp {
   private activeReceipt: BorderReceipt | null = null;
   private currentBrainMeter = 100;
   private customEntityInput = '';
+  private chipsExpanded = false;
+  private previewDiffExpanded = false;
 
   // History & Pouch Queue
   private receiptHistory: BorderReceipt[] = [];
@@ -314,7 +316,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
     const ring = document.getElementById('hold-progress-ring');
     const btn = document.getElementById('btn-hold-release');
     if (ring) {
-      const offset = 188 - (188 * this.holdProgress) / 100;
+      const offset = 163 - (163 * this.holdProgress) / 100;
       ring.setAttribute('stroke-dashoffset', offset.toString());
     }
     if (btn) {
@@ -466,8 +468,8 @@ Notice: Insurance claim pending authorization with BCBS.`;
     appEl.className = this.plainMode ? 'plain-mode' : '';
 
     appEl.innerHTML = `
-      <div class="min-h-screen flex flex-col font-sans">
-        <header class="bg-[#121620] border-b border-gray-800 text-white px-6 py-3 flex items-center justify-between shadow-md">
+      <div class="h-screen w-screen overflow-hidden flex flex-col font-sans select-none">
+        <header class="bg-[#121620] border-b border-gray-800 text-white px-6 py-2.5 flex items-center justify-between shadow-md shrink-0">
           <div class="flex items-center space-x-4">
             <div class="flex items-center space-x-2">
               <span class="w-4 h-4 rounded-full bg-[#B3261E] border border-amber-300 shadow-[0_0_8px_#B3261E]"></span>
@@ -506,7 +508,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
           </div>
         </header>
 
-        <div class="bg-[#181E29] border-b border-gray-800 px-6 py-2.5 flex items-center space-x-2 overflow-x-auto">
+        <div class="bg-[#181E29] border-b border-gray-800 px-6 py-2 flex items-center space-x-2 overflow-x-auto shrink-0">
           <span class="text-xs text-gray-400 font-mono uppercase tracking-wide mr-2">Case Files:</span>
           ${CASE_FILES.map((c, i) => `
             <button class="case-file-btn px-3 py-1 rounded text-xs font-mono transition flex items-center space-x-1.5 cursor-pointer ${
@@ -518,13 +520,13 @@ Notice: Insurance claim pending authorization with BCBS.`;
           `).join('')}
         </div>
 
-        <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
+        <main class="flex-1 grid grid-cols-12 min-h-0 overflow-hidden">
           <!-- ROOM 1: THE VAULT -->
-          <section class="lg:col-span-5 vault-room p-6 flex flex-col justify-between border-r border-gray-300 relative ${
+          <section class="col-span-5 vault-room p-4 flex flex-col justify-between border-r border-gray-300 relative h-full min-h-0 overflow-hidden ${
             isOffline ? 'desk-lamp-lit' : ''
           }">
-            <div class="space-y-3">
-              <div class="flex items-center justify-between pb-2 border-b-2 border-[#14110F]">
+            <div class="flex flex-col flex-1 min-h-0 space-y-2">
+              <div class="flex items-center justify-between pb-1.5 border-b-2 border-[#14110F] shrink-0">
                 <div class="flex items-center space-x-2">
                   <div class="w-3 h-3 rounded-full bg-[#C9A227] shadow-[0_0_8px_#C9A227]"></div>
                   <h2 class="text-sm font-black font-serif uppercase tracking-wider text-[#14110F]">THE VAULT (Your Device)</h2>
@@ -535,38 +537,38 @@ Notice: Insurance claim pending authorization with BCBS.`;
                   }">
                     Risk: ${this.sensitivityLevel}
                   </span>
-                  <span class="text-[11px] font-mono font-bold bg-[#14110F] text-[#F4EFE6] px-2 py-0.5 rounded">
+                  <span class="text-[10px] font-mono font-bold bg-[#14110F] text-[#F4EFE6] px-2 py-0.5 rounded">
                     ONLY_ON_DEVICE
                   </span>
                 </div>
               </div>
 
-              <div class="text-[11px] text-gray-700 font-sans italic leading-tight">
+              <div class="text-[11px] text-gray-700 font-sans italic leading-tight truncate shrink-0">
                 ${this.residualRiskNote || currentCase.description}
               </div>
 
-              <div class="flex items-center justify-between bg-[#EAE4D9] p-2 rounded border border-gray-400 text-xs font-mono">
+              <div class="flex items-center justify-between bg-[#EAE4D9] p-1.5 rounded border border-gray-400 text-xs font-mono shrink-0">
                 <div class="flex items-center space-x-1">
-                  <span class="font-bold text-gray-800 mr-1">Dial:</span>
+                  <span class="font-bold text-gray-800 mr-1 text-[11px]">Dial:</span>
                   ${(['Strict', 'Balanced', 'Open'] as SensitivityDial[]).map(d => `
-                    <button class="dial-btn px-2 py-0.5 rounded text-[11px] transition cursor-pointer ${
+                    <button class="dial-btn px-2 py-0.5 rounded text-[10px] transition cursor-pointer ${
                       this.activeDial === d ? 'bg-[#14110F] text-[#F4EFE6] font-bold' : 'text-gray-700 hover:bg-gray-300'
                     }" data-dial="${d}">${d}</button>
                   `).join('')}
                 </div>
                 <div class="flex items-center space-x-1">
                   <input type="file" id="file-intake-input" accept=".txt,.json,.pdf,.png,.jpg,.jpeg" class="hidden" />
-                  <button id="btn-trigger-upload" class="px-2 py-0.5 bg-gray-200 hover:bg-gray-300 border border-gray-400 rounded text-[11px] text-gray-800 transition cursor-pointer">
+                  <button id="btn-trigger-upload" class="px-2 py-0.5 bg-gray-200 hover:bg-gray-300 border border-gray-400 rounded text-[10px] text-gray-800 transition cursor-pointer">
                     📂 Drop File / Image
                   </button>
                 </div>
               </div>
 
-              <!-- DOCUMENT INTAKE WITH DOSSIER & RAW VIEW MODES -->
-              <div class="space-y-1">
-                <div class="flex justify-between items-center text-[11px] font-mono text-gray-700">
+              <!-- DOCUMENT INTAKE (INNER SCROLLABLE PANEL) -->
+              <div class="flex-1 flex flex-col min-h-0 space-y-1">
+                <div class="flex justify-between items-center text-[10px] font-mono text-gray-700 shrink-0">
                   <span class="font-bold uppercase">Confidential Intake Record:</span>
-                  <div class="flex items-center bg-[#E5DFD3] rounded p-0.5 border border-gray-400 text-[10px]">
+                  <div class="flex items-center bg-[#E5DFD3] rounded p-0.5 border border-gray-400 text-[9px]">
                     <button id="view-mode-dossier" class="px-2 py-0.5 rounded font-bold transition cursor-pointer ${
                       this.viewMode === 'dossier' ? 'bg-[#14110F] text-amber-300' : 'text-gray-700 hover:bg-gray-300'
                     }">
@@ -581,82 +583,105 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 </div>
 
                 ${this.viewMode === 'dossier' ? `
-                  <div id="dossier-document-view" class="w-full bg-[#FAF8F5] text-[#14110F] font-serif text-xs p-3.5 border-2 border-gray-400 rounded max-h-64 overflow-y-auto leading-relaxed shadow-inner whitespace-pre-wrap select-text">
+                  <div id="dossier-document-view" class="flex-1 min-h-0 w-full bg-[#FAF8F5] text-[#14110F] font-serif text-xs p-3 border-2 border-gray-400 rounded overflow-y-auto leading-relaxed shadow-inner whitespace-pre-wrap select-text">
                     ${this.renderDossierHTML()}
                   </div>
                 ` : `
-                  <textarea id="raw-document-input" rows="10" class="w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs p-3 border-2 border-gray-400 rounded focus:border-black outline-none leading-relaxed select-text">${this.currentRawText}</textarea>
+                  <textarea id="raw-document-input" class="flex-1 min-h-0 w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs p-2.5 border-2 border-gray-400 rounded focus:border-black outline-none leading-relaxed select-text resize-none">${this.currentRawText}</textarea>
                 `}
               </div>
 
               <!-- MANUAL MASK INPUT -->
-              <div class="flex space-x-2">
-                <input type="text" id="custom-entity-input" placeholder="Type text to redact (e.g. Dr. Sterling)" class="flex-1 bg-[#FAF8F5] border border-gray-400 px-2 py-1 rounded text-xs font-mono outline-none" />
-                <button id="btn-add-custom-mask" class="px-3 py-1 bg-[#14110F] text-white font-mono text-xs rounded hover:bg-gray-800 cursor-pointer">
+              <div class="flex space-x-1.5 shrink-0">
+                <input type="text" id="custom-entity-input" placeholder="Type text to redact (e.g. Dr. Sterling)" class="flex-1 bg-[#FAF8F5] border border-gray-400 px-2 py-0.5 rounded text-xs font-mono outline-none" />
+                <button id="btn-add-custom-mask" class="px-2.5 py-0.5 bg-[#14110F] text-white font-mono text-xs rounded hover:bg-gray-800 cursor-pointer shrink-0">
                   + Mask Entity
                 </button>
               </div>
 
-              <!-- CHIPS LIST & RESTORE -->
-              <div class="p-2.5 bg-[#EAE4D9] rounded border border-gray-400 font-mono text-xs">
-                <div class="flex items-center justify-between mb-1.5">
-                  <span class="font-bold uppercase text-[11px] text-gray-800">Vault Redaction Chips (${this.vault.size()} Secrets):</span>
-                  <div class="flex items-center space-x-2">
-                    <span class="text-[10px] text-gray-600">Click to unmask</span>
-                    <button id="btn-restore-all-masks" class="text-[10px] text-amber-900 font-bold hover:underline cursor-pointer">🔄 Restore All</button>
+              <!-- COLLAPSIBLE CHIPS PANEL (COMPACT BY DEFAULT) -->
+              <div class="p-2 bg-[#EAE4D9] rounded border border-gray-400 font-mono text-xs shrink-0">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center space-x-1.5 truncate">
+                    <span class="font-bold uppercase text-[10px] text-gray-800 shrink-0">Vault Redactions:</span>
+                    <span class="text-[10px] text-amber-900 font-bold bg-[#FAF8F5] px-1.5 py-0.2 rounded border border-gray-300 shrink-0">
+                      ${this.vault.size()} Secrets Shielded
+                    </span>
+                    <span class="text-[9px] text-gray-600 truncate max-w-[140px]">
+                      (${this.spans.slice(0, 3).map(s => s.text).join(', ')}${this.spans.length > 3 ? '...' : ''})
+                    </span>
+                  </div>
+                  <div class="flex items-center space-x-1.5 shrink-0">
+                    <button id="btn-toggle-chips" class="text-[9px] bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold px-2 py-0.5 rounded border border-gray-400 transition cursor-pointer">
+                      ${this.chipsExpanded ? '▲ Collapse Chips' : `▼ Show Chips (${this.spans.length})`}
+                    </button>
                   </div>
                 </div>
-                <div class="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
-                  ${
-                    this.spans.length === 0
-                      ? '<span class="text-gray-500 italic text-[11px]">No sensitive entities detected.</span>'
-                      : this.spans.map((s, idx) => `
-                        <button class="wax-seal-chip hover:opacity-80 transition cursor-pointer" data-span-index="${idx}" title="Click to unmask this entity">
-                          <span>🛡️ ${s.codename || s.type}</span>
-                          <span class="text-[9px] opacity-80">(${s.text})</span>
-                          <span class="text-[9px] ml-0.5">✕</span>
-                        </button>
-                      `).join('')
-                  }
-                </div>
 
-                ${this.unmaskedSpans.length > 0 ? `
-                  <div class="mt-2 pt-2 border-t border-gray-400/60">
-                    <div class="text-[10px] text-gray-700 font-bold mb-1">Unmasked Entities (Click to re-shield):</div>
-                    <div class="flex flex-wrap gap-1 max-h-14 overflow-y-auto">
-                      ${this.unmaskedSpans.map((s, idx) => `
-                        <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[10px] transition cursor-pointer flex items-center space-x-1" data-restore-index="${idx}" title="Click to put this back into the vault">
-                          <span>+ Re-shield:</span>
-                          <span class="font-bold">${s.text}</span>
-                        </button>
-                      `).join('')}
+                ${this.chipsExpanded ? `
+                  <div class="mt-2 pt-2 border-t border-gray-300">
+                    <div class="flex items-center justify-between mb-1">
+                      <span class="text-[9px] text-gray-600">Click a chip to unmask</span>
+                      <button id="btn-restore-all-masks" class="text-[9px] text-amber-900 font-bold hover:underline cursor-pointer">🔄 Restore All</button>
                     </div>
+                    <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
+                      ${
+                        this.spans.length === 0
+                          ? '<span class="text-gray-500 italic text-[10px]">No sensitive entities detected.</span>'
+                          : this.spans.map((s, idx) => `
+                            <button class="wax-seal-chip hover:opacity-80 transition cursor-pointer" data-span-index="${idx}" title="Click to unmask this entity">
+                              <span>🛡️ ${s.codename || s.type}</span>
+                              <span class="text-[8px] opacity-80">(${s.text})</span>
+                              <span class="text-[8px] ml-0.5">✕</span>
+                            </button>
+                          `).join('')
+                      }
+                    </div>
+
+                    ${this.unmaskedSpans.length > 0 ? `
+                      <div class="mt-2 pt-1.5 border-t border-gray-400/60">
+                        <div class="text-[9px] text-gray-700 font-bold mb-1">Unmasked Entities (Click to re-shield):</div>
+                        <div class="flex flex-wrap gap-1 max-h-14 overflow-y-auto">
+                          ${this.unmaskedSpans.map((s, idx) => `
+                            <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[9px] transition cursor-pointer flex items-center space-x-1" data-restore-index="${idx}" title="Click to put this back into the vault">
+                              <span>+ Re-shield:</span>
+                              <span class="font-bold">${s.text}</span>
+                            </button>
+                          `).join('')}
+                        </div>
+                      </div>
+                    ` : ''}
                   </div>
                 ` : ''}
               </div>
             </div>
 
-            <div class="pt-3 border-t border-gray-400 mt-3 flex items-center justify-between text-xs font-mono text-gray-700">
+            <div class="pt-2 border-t border-gray-400 mt-2 flex items-center justify-between text-xs font-mono text-gray-700 shrink-0">
               <span>Desk Lamp: <b class="text-amber-800">${isOffline ? 'ACTIVE (Quarantined)' : 'NORMAL'}</b></span>
               <span>Local Vault: <b class="text-amber-900 font-bold">${this.vault.size()} Secrets Protected</b></span>
             </div>
           </section>
 
-          <!-- ROOM 2: CUSTOMS GATE -->
-          <section class="lg:col-span-2 bg-[#121620] border-r border-gray-800 p-4 flex flex-col justify-between items-center text-center">
-            <div class="w-full space-y-4">
-              <div class="pb-2 border-b border-gray-700 w-full">
+          <!-- ROOM 2: CUSTOMS GATE (PERMANENTLY VISIBLE, FIXED LAYOUT) -->
+          <section class="col-span-2 bg-[#121620] border-r border-gray-800 p-3 flex flex-col justify-between items-center text-center h-full min-h-0 overflow-hidden shrink-0">
+            <!-- TOP: HEADER & LIVE BRAIN METER -->
+            <div class="w-full space-y-2 shrink-0">
+              <div class="pb-1.5 border-b border-gray-700 w-full">
                 <div class="text-[11px] font-bold tracking-widest text-amber-400 uppercase font-mono">CUSTOMS GATE</div>
                 <div class="text-[9px] text-gray-400 font-sans">Nothing leaves without your approval</div>
               </div>
 
               <div>
-                <div class="text-[10px] text-gray-400 font-mono uppercase mb-1">Live Brain Meter</div>
-                ${renderBrainMeterSVG(this.currentBrainMeter)}
+                <div class="text-[9px] text-gray-400 font-mono uppercase mb-0.5">Live Brain Meter</div>
+                <div class="flex justify-center scale-90 origin-top">
+                  ${renderBrainMeterSVG(this.currentBrainMeter)}
+                </div>
               </div>
+            </div>
 
-              <!-- GATE AUDIT PANEL WITH HONEST TRANSPARENT STATUS & CONTEXT -->
-              <div class="bg-[#181E29] p-3 rounded border border-gray-800 text-left text-xs font-mono space-y-2 w-full">
+            <!-- MIDDLE: GATE AUDIT STATUS (FIXED IN VIEW) -->
+            <div class="w-full my-auto py-2 shrink-0">
+              <div class="bg-[#181E29] p-2.5 rounded border border-gray-800 text-left text-xs font-mono space-y-1.5 w-full">
                 <div class="flex items-center justify-between pb-1 border-b border-gray-700">
                   <span class="text-[10px] text-gray-400 font-bold uppercase">Gate Audit:</span>
                   ${gatePassed ? `
@@ -671,12 +696,12 @@ Notice: Insurance claim pending authorization with BCBS.`;
                   `}
                 </div>
 
-                <div class="text-[10px] font-mono ${gatePassed ? 'text-emerald-400' : 'text-amber-300'} font-bold">
+                <div class="text-[10px] font-mono ${gatePassed ? 'text-emerald-400' : 'text-amber-300'} font-bold leading-tight">
                   ${gatePassed ? '✓ 0 known secrets, 0 items need review' : `⚠️ 0 known secrets, ${unreviewedCount} item(s) need review`}
                 </div>
 
                 <div class="text-[10px] text-gray-400 flex justify-between">
-                  <span>Outbound Egress:</span><b class="text-gray-200">${this.maskedText.length} Bytes</b>
+                  <span>Outbound Egress:</span><b class="text-gray-200">${this.maskedText.length} B</b>
                 </div>
                 <div class="text-[10px] text-gray-400 flex justify-between">
                   <span>Protected Vault:</span><b class="text-amber-400">${this.vault.size()} Secrets</b>
@@ -684,24 +709,24 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
                 <!-- INDEPENDENT AUDIT REVIEW ITEMS WITH CONTEXT HIGHLIGHTS -->
                 ${(!gatePassed && this.currentAudit?.itemsNeedingReview?.length > 0) ? `
-                  <div class="pt-2 border-t border-gray-700/80 space-y-1.5">
-                    <div class="text-[9px] uppercase tracking-wider text-amber-400 font-bold">Unshielded Items Flagged:</div>
-                    <div class="max-h-36 overflow-y-auto space-y-1.5">
+                  <div class="pt-1.5 border-t border-gray-700/80 space-y-1">
+                    <div class="text-[8px] uppercase tracking-wider text-amber-400 font-bold">Unshielded Items Flagged:</div>
+                    <div class="max-h-24 overflow-y-auto space-y-1">
                       ${this.currentAudit.itemsNeedingReview.map(item => `
-                        <div class="p-1.5 bg-[#10141D] border border-amber-800/80 rounded space-y-1 shadow">
+                        <div class="p-1 bg-[#10141D] border border-amber-800/80 rounded space-y-0.5 shadow">
                           <div class="flex items-center justify-between">
-                            <span class="text-amber-400 font-bold text-[9px] uppercase">[${item.type}]</span>
+                            <span class="text-amber-400 font-bold text-[8px] uppercase">[${item.type}]</span>
                             <div class="flex items-center space-x-1 shrink-0">
-                              <button class="btn-shield-item px-2 py-0.5 bg-[#B3261E] hover:bg-red-700 text-white rounded font-bold transition cursor-pointer text-[9px]" data-token="${item.token}" data-type="${item.type}" title="Shield into Vault">
+                              <button class="btn-shield-item px-1.5 py-0.5 bg-[#B3261E] hover:bg-red-700 text-white rounded font-bold transition cursor-pointer text-[8px]" data-token="${item.token}" data-type="${item.type}" title="Shield into Vault">
                                 🛡️ Shield
                               </button>
-                              <button class="btn-allow-item px-2 py-0.5 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded transition cursor-pointer text-[9px]" data-token="${item.token}" title="Allow sending">
+                              <button class="btn-allow-item px-1.5 py-0.5 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded transition cursor-pointer text-[8px]" data-token="${item.token}" title="Allow sending">
                                 ✓ Allow
                               </button>
                             </div>
                           </div>
-                          <div class="text-[10px] text-gray-300 font-mono truncate" title="${item.contextSnippet || item.token}">
-                            ${(item.contextSnippet || item.token).replace(`[${item.token}]`, `<span class="bg-amber-400 text-black px-1 rounded font-bold">${item.token}</span>`)}
+                          <div class="text-[9px] text-gray-300 font-mono truncate" title="${item.contextSnippet || item.token}">
+                            ${(item.contextSnippet || item.token).replace(`[${item.token}]`, `<span class="bg-amber-400 text-black px-0.5 rounded font-bold">${item.token}</span>`)}
                           </div>
                         </div>
                       `).join('')}
@@ -711,108 +736,116 @@ Notice: Insurance claim pending authorization with BCBS.`;
               </div>
             </div>
 
-            <!-- SINGLE CONSOLIDATED RELEASE CONTROL -->
-            <div class="my-4 flex flex-col items-center w-full">
-              <div class="relative w-24 h-24 flex items-center justify-center">
-                <svg class="pointer-events-none w-24 h-24 absolute transform -rotate-90 z-0">
-                  <circle cx="48" cy="48" r="30" stroke="#374151" stroke-width="6" fill="transparent" />
-                  <circle id="hold-progress-ring" cx="48" cy="48" r="30" stroke="#B3261E" stroke-width="6" fill="transparent"
-                    stroke-dasharray="188" stroke-dashoffset="188" stroke-linecap="round" class="transition-all duration-75" />
+            <!-- FIXED BOTTOM: SINGLE CONSOLIDATED RELEASE CONTROL -->
+            <div class="flex flex-col items-center w-full shrink-0 pb-1">
+              <div class="relative w-20 h-20 flex items-center justify-center">
+                <svg class="pointer-events-none w-20 h-20 absolute transform -rotate-90 z-0">
+                  <circle cx="40" cy="40" r="26" stroke="#374151" stroke-width="5" fill="transparent" />
+                  <circle id="hold-progress-ring" cx="40" cy="40" r="26" stroke="#B3261E" stroke-width="5" fill="transparent"
+                    stroke-dasharray="163" stroke-dashoffset="163" stroke-linecap="round" class="transition-all duration-75" />
                 </svg>
 
                 ${gatePassed ? `
-                  <button id="btn-hold-release" tabindex="0" class="stamp-button z-10 w-16 h-16 rounded-full flex flex-col items-center justify-center text-black font-black uppercase text-[10px] cursor-pointer outline-none select-none active:scale-95 transition-transform shadow-lg">
+                  <button id="btn-hold-release" tabindex="0" class="stamp-button z-10 w-14 h-14 rounded-full flex flex-col items-center justify-center text-black font-black uppercase text-[9px] cursor-pointer outline-none select-none active:scale-95 transition-transform shadow-lg">
                     <span id="stamp-label-1">PRESS</span>
                     <span id="stamp-label-2">& HOLD</span>
                   </button>
                 ` : `
-                  <button id="btn-hold-release" disabled class="stamp-button z-10 w-16 h-16 rounded-full flex flex-col items-center justify-center text-gray-800 font-black uppercase text-[10px] cursor-not-allowed opacity-60 grayscale border border-dashed border-gray-600 outline-none select-none">
+                  <button id="btn-hold-release" disabled class="stamp-button z-10 w-14 h-14 rounded-full flex flex-col items-center justify-center text-gray-800 font-black uppercase text-[9px] cursor-not-allowed opacity-60 grayscale border border-dashed border-gray-600 outline-none select-none">
                     <span id="stamp-label-1">LOCKED</span>
                     <span id="stamp-label-2">REVIEW</span>
                   </button>
                 `}
               </div>
 
-              <span class="text-[10px] ${gatePassed ? 'text-gray-400' : 'text-amber-400 font-bold'} font-mono mt-2 text-center leading-tight">
+              <span class="text-[9px] ${gatePassed ? 'text-gray-400' : 'text-amber-400 font-bold'} font-mono mt-1 text-center leading-tight">
                 ${gatePassed ? 'Hold 0.5s to Authorize<br/>(or double-click to stamp)' : 'Resolve flagged items<br/>to unlock release'}
               </span>
+              <div class="text-[8px] text-gray-500 font-mono mt-1">AuditedPayload Token Required</div>
             </div>
-
-            <div class="text-[9px] text-gray-500 font-mono">AuditedPayload Token Required</div>
           </section>
 
           <!-- ROOM 3: THE ORACLE -->
-          <section class="lg:col-span-5 oracle-room p-6 flex flex-col justify-between relative ${
+          <section class="col-span-5 oracle-room p-4 flex flex-col justify-between relative h-full min-h-0 overflow-hidden ${
             isOffline ? 'desk-lamp-dim' : ''
           }">
-            <div class="space-y-3">
-              <div class="flex items-center justify-between pb-2 border-b-2 border-gray-700">
+            <div class="flex flex-col flex-1 min-h-0 space-y-2">
+              <div class="flex items-center justify-between pb-1.5 border-b-2 border-gray-700 shrink-0">
                 <div class="flex items-center space-x-2">
                   <div class="w-3 h-3 rounded-full bg-[#5B8CFF] shadow-[0_0_10px_#5B8CFF]"></div>
                   <h2 class="text-sm font-bold font-mono uppercase tracking-wider text-white">THE ORACLE (Cloud)</h2>
                 </div>
-                <span class="text-[11px] font-mono font-bold bg-[#5B8CFF] text-white px-2 py-0.5 rounded">PREFER_IN_CLOUD</span>
+                <span class="text-[10px] font-mono font-bold bg-[#5B8CFF] text-white px-2 py-0.5 rounded">PREFER_IN_CLOUD</span>
               </div>
 
-              <!-- SANITIZED PAYLOAD OUTBOUND VIEW -->
-              <div>
-                <div class="flex justify-between items-center text-[11px] font-mono text-gray-400 mb-1">
+              <!-- SANITIZED PAYLOAD OUTBOUND VIEW (INNER SCROLLABLE PANEL 1) -->
+              <div class="flex flex-col h-[32%] min-h-[90px] shrink-0">
+                <div class="flex justify-between items-center text-[10px] font-mono text-gray-400 mb-1 shrink-0">
                   <span>WHAT LEAVES THE DEVICE (Sanitized Document Only):</span>
                   ${gatePassed ? `
-                    <span class="text-emerald-400 font-bold">✓ Gate Cleared: ${this.vault.size()} Secrets Shielded (0 Leaks)</span>
+                    <span class="text-emerald-400 font-bold text-[10px]">✓ Gate Cleared: ${this.vault.size()} Secrets Shielded (0 Leaks)</span>
                   ` : `
-                    <span class="text-amber-400 font-bold">⚠️ ${unreviewedCount} item(s) need review</span>
+                    <span class="text-amber-400 font-bold text-[10px]">⚠️ ${unreviewedCount} item(s) need review</span>
                   `}
                 </div>
-                <div class="w-full bg-[#111620] text-gray-300 font-mono text-xs p-3 rounded border border-gray-800 max-h-36 overflow-y-auto leading-relaxed select-all">
+                <div class="flex-1 w-full bg-[#111620] text-gray-300 font-mono text-xs p-2.5 rounded border border-gray-800 overflow-y-auto leading-relaxed select-all">
                   ${this.maskedText || '<span class="text-gray-600 italic">Awaiting document intake scan...</span>'}
                 </div>
               </div>
 
-              <!-- UNSEALED REASONING SYNTHESIS / SIDE-BY-SIDE EGRESS TRANSFORMATION DIFF -->
-              <div>
-                <div class="flex justify-between items-center text-[11px] font-mono text-amber-300 mb-1">
+              <!-- UNSEALED REASONING SYNTHESIS / ANSWER (INNER SCROLLABLE PANEL 2) -->
+              <div class="flex flex-col flex-1 min-h-0">
+                <div class="flex justify-between items-center text-[10px] font-mono text-amber-300 mb-1 shrink-0">
                   <span>UNSEALED FINAL SYNTHESIS (Real Values Restored Locally):</span>
-                  <span class="text-gray-400 text-[10px]">Wax Seals Cracked On-Device</span>
+                  <span class="text-gray-400 text-[9px]">Wax Seals Cracked On-Device</span>
                 </div>
-                <div id="oracle-streaming-content" class="w-full bg-[#0D1117] text-white font-mono text-xs p-3.5 rounded border border-gray-700 min-h-[170px] whitespace-pre-wrap leading-relaxed select-text">
+                <div id="oracle-streaming-content" class="flex-1 min-h-0 w-full bg-[#0D1117] text-white font-mono text-xs p-3 rounded border border-gray-700 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text">
                   ${this.unsealedResponse || this.cloudResponse || `
-                    <div class="p-3 bg-[#121620] border border-gray-700/80 rounded-lg space-y-2.5 font-sans">
+                    <div class="p-2.5 bg-[#121620] border border-gray-700/80 rounded space-y-2 font-sans">
                       <div class="flex items-center justify-between border-b border-gray-700/60 pb-1.5">
                         <div class="flex items-center space-x-1.5 text-gray-200 font-bold text-xs">
                           ${ICONS.lock}
                           <span>Egress Transformation Preview</span>
                         </div>
-                        <span class="text-[10px] text-amber-400 font-mono">Awaiting Customs Stamp</span>
+                        <button id="btn-toggle-diff" class="px-2 py-0.5 bg-[#181E29] hover:bg-gray-800 border border-gray-700 rounded text-[10px] font-mono text-amber-400 flex items-center space-x-1 transition cursor-pointer">
+                          <span>${this.previewDiffExpanded ? '▲ Collapse Diff' : '▼ Expand Diff'}</span>
+                        </button>
                       </div>
 
-                      <div class="grid grid-cols-2 gap-2 text-xs font-mono">
-                        <div class="bg-[#181E29] p-2 rounded border border-gray-800 space-y-1">
-                          <div class="text-rose-400 font-bold uppercase tracking-wider text-[9px] border-b border-gray-800 pb-0.5">
-                            🔒 Device Keeps (Raw Secrets)
+                      ${this.previewDiffExpanded ? `
+                        <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+                          <div class="bg-[#181E29] p-2 rounded border border-gray-800 space-y-1">
+                            <div class="text-rose-400 font-bold uppercase tracking-wider text-[9px] border-b border-gray-800 pb-0.5">
+                              🔒 Device Keeps (Raw Secrets)
+                            </div>
+                            <div class="text-gray-300 space-y-0.5 text-[10px]">
+                              <div class="truncate">• Eleanor Vance</div>
+                              <div class="truncate">• 04/18/1982 (DOB)</div>
+                              <div class="truncate">• 9482-10492-X (MRN)</div>
+                              <div class="truncate">• Dr. Robert Sterling</div>
+                              <div class="truncate">• BCBS-NY-90238102</div>
+                            </div>
                           </div>
-                          <div class="text-gray-300 space-y-0.5 text-[10px]">
-                            <div class="truncate">• Eleanor Vance</div>
-                            <div class="truncate">• 04/18/1982 (DOB)</div>
-                            <div class="truncate">• 9482-10492-X (MRN)</div>
-                            <div class="truncate">• Dr. Robert Sterling</div>
-                            <div class="truncate">• BCBS-NY-90238102</div>
-                          </div>
-                        </div>
 
-                        <div class="bg-[#181E29] p-2 rounded border border-gray-800 space-y-1">
-                          <div class="text-emerald-400 font-bold uppercase tracking-wider text-[9px] border-b border-gray-800 pb-0.5">
-                            ☁️ Cloud Receives (Codenames)
-                          </div>
-                          <div class="text-gray-300 space-y-0.5 text-[10px]">
-                            <div class="truncate">➔ PERSON_A</div>
-                            <div class="truncate">➔ DATE_1</div>
-                            <div class="truncate">➔ ID_1</div>
-                            <div class="truncate">➔ PERSON_B</div>
-                            <div class="truncate">➔ ID_2</div>
+                          <div class="bg-[#181E29] p-2 rounded border border-gray-800 space-y-1">
+                            <div class="text-emerald-400 font-bold uppercase tracking-wider text-[9px] border-b border-gray-800 pb-0.5">
+                              ☁️ Cloud Receives (Codenames)
+                            </div>
+                            <div class="text-gray-300 space-y-0.5 text-[10px]">
+                              <div class="truncate">➔ PERSON_A</div>
+                              <div class="truncate">➔ DATE_1</div>
+                              <div class="truncate">➔ ID_1</div>
+                              <div class="truncate">➔ PERSON_B</div>
+                              <div class="truncate">➔ ID_2</div>
+                            </div>
                           </div>
                         </div>
-                      </div>
+                      ` : `
+                        <div class="text-[10px] text-gray-400 flex items-center justify-between">
+                          <span>Mapping active: <b>${this.vault.size()} vault secrets</b> ➔ codenames</span>
+                          <span class="text-amber-400/90 text-[9px]">Click Expand Diff to inspect</span>
+                        </div>
+                      `}
 
                       <div class="text-[10px] text-gray-400 italic text-center pt-0.5">
                         Press and hold the Golden Wax Stamp at the Customs Gate to authorize egress.
@@ -823,7 +856,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
               </div>
             </div>
 
-            <div class="pt-3 border-t border-gray-800 mt-3 flex items-center justify-between text-xs font-mono text-gray-400">
+            <div class="pt-2 border-t border-gray-800 mt-2 flex items-center justify-between text-xs font-mono text-gray-400 shrink-0">
               <span>Oracle State: <b class="${isOffline ? 'text-gray-500' : 'text-sky-400'}">${isOffline ? 'SLEEPING (Airplane Mode)' : 'CONNECTED'}</b></span>
               <span>Backend: <b class="text-gray-300">Firebase AI Logic</b></span>
             </div>
@@ -920,6 +953,18 @@ Notice: Insurance claim pending authorization with BCBS.`;
     // Restore All Masks
     document.getElementById('btn-restore-all-masks')?.addEventListener('click', () => {
       this.runOnDeviceScan();
+    });
+
+    // Toggle Collapsible Chips Panel
+    document.getElementById('btn-toggle-chips')?.addEventListener('click', () => {
+      this.chipsExpanded = !this.chipsExpanded;
+      this.render();
+    });
+
+    // Toggle Collapsible Egress Diff Table
+    document.getElementById('btn-toggle-diff')?.addEventListener('click', () => {
+      this.previewDiffExpanded = !this.previewDiffExpanded;
+      this.render();
     });
 
     // Gate review checklist shield/allow buttons
