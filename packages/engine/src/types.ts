@@ -61,9 +61,20 @@ export type AuditedPayload = {
   readonly charsSent: number;
 };
 
+export interface AuditFlaggedItem {
+  token: string;
+  type: EntityType;
+  reason: string;
+  isCritical: boolean;
+  approved?: boolean;
+}
+
 export interface LeakAuditResult {
   passed: boolean;
   leaksFound: string[];
+  itemsNeedingReview: AuditFlaggedItem[];
+  knownSecretsCount: number;
+  unreviewedCount: number;
   auditScore: number;
   details: string[];
 }

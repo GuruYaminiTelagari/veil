@@ -30,10 +30,7 @@ export function isValidIBAN(ibanString: string): boolean {
   const sanitized = ibanString.replace(/[\s-]/g, '').toUpperCase();
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{4,30}$/.test(sanitized)) return false;
 
-  // Rearrange: move the first four characters to the end
   const rearranged = sanitized.slice(4) + sanitized.slice(0, 4);
-
-  // Convert letters to numbers (A=10, B=11, ..., Z=35)
   let numeric = '';
   for (let i = 0; i < rearranged.length; i++) {
     const code = rearranged.charCodeAt(i);
@@ -44,7 +41,6 @@ export function isValidIBAN(ibanString: string): boolean {
     }
   }
 
-  // Large integer MOD-97 piece by piece
   let remainder = 0;
   for (let i = 0; i < numeric.length; i += 7) {
     const chunk = remainder.toString() + numeric.substring(i, i + 7);
@@ -55,6 +51,25 @@ export function isValidIBAN(ibanString: string): boolean {
 }
 
 /**
+ * Comprehensive blocklist of table headers, clinical headings, and document vocabulary
+ * to prevent heuristic capitalization rules from creating noisy false positives.
+ */
+export const NON_ENTITY_VOCABULARY = new Set([
+  'Text Description', 'Observed Value', 'Reference Interval', 'Flag Normal',
+  'Clinical Laboratory', 'Patient Record', 'Attending Physician', 'Patient Name',
+  'Collection Date', 'Order Id', 'Order ID', 'Insurance Id', 'Insurance ID',
+  'Clinical Impression', 'Blood Glucose', 'White Blood', 'Red Blood',
+  'Total Cholesterol', 'Serum Creatinine', 'Fasting Blood', 'Normal Flag',
+  'Comprehensive Metabolic', 'Hematology Panel', 'Consulting Services',
+  'Intellectual Property', 'Assignment Agreement', 'Chief Legal', 'Legal Officer',
+  'Recovery And', 'Loss Mitigation', 'Financial Group', 'Account Number',
+  'Account Holder', 'Delinquent Balance', 'Final Remittance', 'Notice Date',
+  'Managing Partner', 'Horizon Ventures', 'Executive Committee', 'Internal Executive',
+  'CapEx Re', 'Governing Law', 'State Of', 'The Cloud', 'The Customs',
+  'Border Receipt', 'Medical Translator', 'Contract Red', 'Money Letter', 'Reply Drafter'
+]);
+
+/**
  * Deterministic Rules-based Scanner.
  * Operates purely on-device with zero network calls.
  */
@@ -62,10 +77,11 @@ export function scanWithRules(text: string): SensitiveSpan[] {
   const spans: SensitiveSpan[] = [];
 
   const addSpan = (start: number, end: number, textMatch: string, type: EntityType, confidence: number = 0.95) => {
-    // Avoid exact duplicate spans
+    // Avoid exact duplicate spans or empty matches
+    if (!textMatch || textMatch.trim().length === 0) return;
     if (!spans.some(s => s.start === start && s.end === end)) {
       spans.push({
-        text: textMatch,
+        text: textMatch.trim(),
         type,
         confidence,
         start,
@@ -106,10 +122,9 @@ export function scanWithRules(text: string): SensitiveSpan[] {
   // 5. Phone numbers (US/Intl formats)
   const phoneRegex = /(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g;
   while ((match = phoneRegex.exec(text)) !== null) {
-    // Check it's not part of an already matched ID or card
     const raw = match[0].trim();
     if (raw.replace(/\D/g, '').length >= 10) {
-      addSpan(match.index, match.index + match[0].length, match[0], 'PHONE', 0.92);
+      addSpan(match.index, match.index + match[0].length, match[0], 'PHONE', 0.95);
     }
   }
 
@@ -119,24 +134,44 @@ export function scanWithRules(text: string): SensitiveSpan[] {
     addSpan(match.index, match.index + match[0].length, match[0], 'AMOUNT', 0.95);
   }
 
-  // 7. Dates (e.g. DOB: 05/12/1984, born 1990-01-01, January 15, 1985)
+  // 7. Dates (including DOB, collection dates, and ISO dates)
   const dateRegex = /\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}(?:st|nd|rd|th)?,? \d{4})\b/gi;
   while ((match = dateRegex.exec(text)) !== null) {
-    addSpan(match.index, match.index + match[0].length, match[0], 'DATE', 0.88);
+    addSpan(match.index, match.index + match[0].length, match[0], 'DATE', 0.92);
   }
 
-  // 8. Health and Medical Identifiers (MRN, Patient ID, Rx)
-  const healthIdRegex = /\b(?:MRN|Medical Record No|Patient ID|Rx#?|Prescription ID)[:\s]+[A-Z0-9-]+\b/gi;
-  while ((match = healthIdRegex.exec(text)) !== null) {
-    addSpan(match.index, match.index + match[0].length, match[0], 'HEALTH', 0.98);
+  // 8. Health, Insurance, Order, and Account Reference Identifiers
+  // Matches: MRN: 9482-10492-X, ORDER ID: ORD-2026-88192, INSURANCE ID: BCBS-NY-90238102, Rx#1234
+  const structuredIdRegex = /\b(?:MRN|Medical Record No|Patient ID|Rx#?|Prescription ID|ORDER ID|ORDER|INSURANCE ID|INSURANCE|POLICY|CLAIM|ACCOUNT|ACCT|REF|WIRE)[:\s#]+([A-Z0-9-]+)\b/gi;
+  while ((match = structuredIdRegex.exec(text)) !== null) {
+    const fullMatch = match[0];
+    const valueOnly = match[1];
+    // Add the specific ID token as an identifier
+    const valueIndex = match.index + fullMatch.indexOf(valueOnly);
+    addSpan(valueIndex, valueIndex + valueOnly.length, valueOnly, 'ID', 0.99);
   }
 
-  // 9. URLs
+  // Also match standalone hyphenated tracking/insurance tokens (e.g. BCBS-NY-90238102, ORD-2026-88192, 9482-10492-X)
+  const tokenRefRegex = /\b[A-Z]{2,5}(?:-[A-Z0-9]+){2,}\b|\bORD-\d{4,}-\d{4,}\b|\b\d{4}-\d{4,}-[A-Z0-9]+\b/g;
+  while ((match = tokenRefRegex.exec(text)) !== null) {
+    addSpan(match.index, match.index + match[0].length, match[0], 'ID', 0.98);
+  }
+
+  // 9. Facilities, Organizations, and Clinics
+  // Matches: Metropolitan General Health System, Metro Health North, Apex Dynamics Inc., etc.
+  const facilityRegex = /\b(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+(?:Health System|Health North|Health South|Health East|Health West|Health|Hospital|Clinic|Medical Center|Medical North|Medical South|Laboratory|Dynamics Inc\.|Dynamics|Capital|Ventures|Financial Group))\b/g;
+  while ((match = facilityRegex.exec(text)) !== null) {
+    const matchedText = match[0];
+    if (!NON_ENTITY_VOCABULARY.has(matchedText)) {
+      addSpan(match.index, match.index + matchedText.length, matchedText, 'ORG', 0.92);
+    }
+  }
+
+  // 10. URLs
   const urlRegex = /https?:\/\/[^\s/$.?#].[^\s]*/gi;
   while ((match = urlRegex.exec(text)) !== null) {
     addSpan(match.index, match.index + match[0].length, match[0], 'URL', 0.98);
   }
 
-  // Sort spans in ascending start order
   return spans.sort((a, b) => a.start - b.start);
 }

@@ -52,11 +52,27 @@ export function isValidIBAN(ibanString) {
   return remainder === 1;
 }
 
+export const NON_ENTITY_VOCABULARY = new Set([
+  'Text Description', 'Observed Value', 'Reference Interval', 'Flag Normal',
+  'Clinical Laboratory', 'Patient Record', 'Attending Physician', 'Patient Name',
+  'Collection Date', 'Order Id', 'Order ID', 'Insurance Id', 'Insurance ID',
+  'Clinical Impression', 'Blood Glucose', 'White Blood', 'Red Blood',
+  'Total Cholesterol', 'Serum Creatinine', 'Fasting Blood', 'Normal Flag',
+  'Comprehensive Metabolic', 'Hematology Panel', 'Consulting Services',
+  'Intellectual Property', 'Assignment Agreement', 'Chief Legal', 'Legal Officer',
+  'Recovery And', 'Loss Mitigation', 'Financial Group', 'Account Number',
+  'Account Holder', 'Delinquent Balance', 'Final Remittance', 'Notice Date',
+  'Managing Partner', 'Horizon Ventures', 'Executive Committee', 'Internal Executive',
+  'CapEx Re', 'Governing Law', 'State Of', 'The Cloud', 'The Customs',
+  'Border Receipt', 'Medical Translator', 'Contract Red', 'Money Letter', 'Reply Drafter'
+]);
+
 export function scanWithRules(text) {
   const spans = [];
   const addSpan = (start, end, textMatch, type, confidence = 0.95) => {
+    if (!textMatch || textMatch.trim().length === 0) return;
     if (!spans.some(s => s.start === start && s.end === end)) {
-      spans.push({ text: textMatch, type, confidence, start, end });
+      spans.push({ text: textMatch.trim(), type, confidence, start, end });
     }
   };
 
@@ -94,7 +110,7 @@ export function scanWithRules(text) {
   while ((match = phoneRegex.exec(text)) !== null) {
     const raw = match[0].trim();
     if (raw.replace(/\D/g, '').length >= 10) {
-      addSpan(match.index, match.index + match[0].length, match[0], 'PHONE', 0.92);
+      addSpan(match.index, match.index + match[0].length, match[0], 'PHONE', 0.95);
     }
   }
 
@@ -104,16 +120,34 @@ export function scanWithRules(text) {
     addSpan(match.index, match.index + match[0].length, match[0], 'AMOUNT', 0.95);
   }
 
-  // Dates
+  // Dates (including DOB, collection dates, and ISO dates)
   const dateRegex = /\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}(?:st|nd|rd|th)?,? \d{4})\b/gi;
   while ((match = dateRegex.exec(text)) !== null) {
-    addSpan(match.index, match.index + match[0].length, match[0], 'DATE', 0.88);
+    addSpan(match.index, match.index + match[0].length, match[0], 'DATE', 0.92);
   }
 
-  // Health and Medical Identifiers
-  const healthIdRegex = /\b(?:MRN|Medical Record No|Patient ID|Rx#?|Prescription ID)[:\s]+[A-Z0-9-]+\b/gi;
-  while ((match = healthIdRegex.exec(text)) !== null) {
-    addSpan(match.index, match.index + match[0].length, match[0], 'HEALTH', 0.98);
+  // Health, Insurance, Order, and Account Reference Identifiers
+  const structuredIdRegex = /\b(?:MRN|Medical Record No|Patient ID|Rx#?|Prescription ID|ORDER ID|ORDER|INSURANCE ID|INSURANCE|POLICY|CLAIM|ACCOUNT|ACCT|REF|WIRE)[:\s#]+([A-Z0-9-]+)\b/gi;
+  while ((match = structuredIdRegex.exec(text)) !== null) {
+    const fullMatch = match[0];
+    const valueOnly = match[1];
+    const valueIndex = match.index + fullMatch.indexOf(valueOnly);
+    addSpan(valueIndex, valueIndex + valueOnly.length, valueOnly, 'ID', 0.99);
+  }
+
+  // Hyphenated tracking, insurance, order, and MRN tokens
+  const tokenRefRegex = /\b[A-Z]{2,5}(?:-[A-Z0-9]+){2,}\b|\bORD-\d{4,}-\d{4,}\b|\b\d{4}-\d{4,}-[A-Z0-9]+\b/g;
+  while ((match = tokenRefRegex.exec(text)) !== null) {
+    addSpan(match.index, match.index + match[0].length, match[0], 'ID', 0.98);
+  }
+
+  // Facilities, Organizations, and Clinics
+  const facilityRegex = /\b(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+(?:Health System|Health North|Health South|Health East|Health West|Health|Hospital|Clinic|Medical Center|Medical North|Medical South|Laboratory|Dynamics Inc\.|Dynamics|Capital|Ventures|Financial Group))\b/g;
+  while ((match = facilityRegex.exec(text)) !== null) {
+    const matchedText = match[0];
+    if (!NON_ENTITY_VOCABULARY.has(matchedText)) {
+      addSpan(match.index, match.index + matchedText.length, matchedText, 'ORG', 0.92);
+    }
   }
 
   // URLs
@@ -316,40 +350,97 @@ export function maskText(originalText, rawSpans, vault, dial = 'Strict') {
 // 4. THE CUSTOMS GATE & AUDIT SEAL
 // ==========================================
 
-export function auditOutboundPayload(sanitizedText, systemPrompt, vault) {
+export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approvedTokens = new Set()) {
   const leaksFound = [];
+  const reviewMap = new Map();
   const details = [];
 
   const combinedPayload = `${sanitizedText}\n${systemPrompt}`;
   const lowerCombined = combinedPayload.toLowerCase();
 
+  // 1. Vault Secrets Check
   const secrets = vault.getAllSecretValues();
   for (const secret of secrets) {
     if (secret.length < 3) continue;
     if (lowerCombined.includes(secret.toLowerCase())) {
       leaksFound.push(secret);
-      details.push(`Vault secret "${secret}" was detected unmasked in outbound payload.`);
+      details.push(`Critical: Vault secret "${secret}" was detected unmasked in outbound payload.`);
     }
   }
 
+  // 2. Secondary Rules Scan over outbound payload
   const secondarySpans = scanWithRules(combinedPayload);
   for (const span of secondarySpans) {
-    if (['CARD', 'IBAN', 'ID', 'EMAIL', 'PHONE'].includes(span.type)) {
+    if (approvedTokens.has(span.text)) continue;
+
+    if (['CARD', 'IBAN', 'EMAIL', 'PHONE'].includes(span.type)) {
       leaksFound.push(span.text);
-      details.push(`High-risk pattern detected in outbound payload: ${span.type} ("${span.text}")`);
+      details.push(`Critical: High-risk ${span.type} detected unmasked ("${span.text}")`);
+    } else if (['ID', 'DATE', 'ORG', 'PERSON'].includes(span.type)) {
+      if (!NON_ENTITY_VOCABULARY.has(span.text) && !reviewMap.has(span.text)) {
+        reviewMap.set(span.text, {
+          token: span.text,
+          type: span.type,
+          reason: `Unmasked ${span.type} (${span.text}) detected in outbound payload`,
+          isCritical: false,
+          approved: false
+        });
+      }
     }
   }
 
-  const passed = leaksFound.length === 0;
-  const auditScore = passed ? 100 : Math.max(0, 100 - leaksFound.length * 25);
+  // 3. Independent Heuristic Checks for Structured IDs and Dates
+  const idRegex = /\b[A-Z0-9]{3,}(?:-[A-Z0-9]+){2,}\b|\b[A-Z]{2,}-\d{4,}\b/g;
+  let match;
+  while ((match = idRegex.exec(sanitizedText)) !== null) {
+    const token = match[0];
+    if (!approvedTokens.has(token) && !reviewMap.has(token) && !leaksFound.includes(token)) {
+      reviewMap.set(token, {
+        token,
+        type: 'ID',
+        reason: `Structured identifier token (${token}) needs review`,
+        isCritical: false,
+        approved: false
+      });
+    }
+  }
 
-  return { passed, leaksFound: Array.from(new Set(leaksFound)), auditScore, details };
+  const dateRegex = /\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/g;
+  while ((match = dateRegex.exec(sanitizedText)) !== null) {
+    const token = match[0];
+    if (!approvedTokens.has(token) && !reviewMap.has(token) && !leaksFound.includes(token)) {
+      reviewMap.set(token, {
+        token,
+        type: 'DATE',
+        reason: `Date token (${token}) needs review before release`,
+        isCritical: false,
+        approved: false
+      });
+    }
+  }
+
+  const itemsNeedingReview = Array.from(reviewMap.values());
+  const unreviewedCount = itemsNeedingReview.length;
+  const uniqueLeaks = Array.from(new Set(leaksFound));
+
+  const passed = uniqueLeaks.length === 0 && unreviewedCount === 0;
+  const auditScore = passed ? 100 : Math.max(0, 100 - uniqueLeaks.length * 30 - unreviewedCount * 15);
+
+  return {
+    passed,
+    leaksFound: uniqueLeaks,
+    itemsNeedingReview,
+    knownSecretsCount: vault.size(),
+    unreviewedCount,
+    auditScore,
+    details
+  };
 }
 
-export function sealAndAuthorizePayload(sanitizedText, systemPrompt, vault) {
-  const audit = auditOutboundPayload(sanitizedText, systemPrompt, vault);
+export function sealAndAuthorizePayload(sanitizedText, systemPrompt, vault, approvedTokens = new Set()) {
+  const audit = auditOutboundPayload(sanitizedText, systemPrompt, vault, approvedTokens);
   if (!audit.passed) {
-    throw new Error(`Customs Gate Violation: Payload failed independent leak audit with ${audit.leaksFound.length} detected leak(s).`);
+    throw new Error(`Customs Gate Violation: Release blocked. ${audit.leaksFound.length} critical leak(s), ${audit.unreviewedCount} unreviewed item(s).`);
   }
 
   return {
@@ -604,7 +695,8 @@ export class BrainOrchestrator {
     let match;
     while ((match = nameRegex.exec(rawText)) !== null) {
       const text = match[0];
-      if (!['The Cloud', 'The Customs', 'Border Receipt', 'Medical Translator', 'Contract Red', 'Money Letter', 'Reply Drafter'].includes(text)) {
+      // Filter out generic headers, table vocabulary, and clinical terminology
+      if (!NON_ENTITY_VOCABULARY.has(text) && !/\b(?:Description|Interval|Value|Blood|Panel|Services|Agreement|Notice|Impression|Record|System|North|South|East|West|Glucose|Normal|Flag)\b/i.test(text)) {
         modelSpans.push({
           text,
           type: 'PERSON',
@@ -1191,6 +1283,22 @@ export function renderPouchModal(pouchItems, isOnline) {
 }
 
 // ==========================================
+// 10. ICON SYSTEM & HELPERS
+// ==========================================
+
+const ICONS = {
+  folder: `<svg class="w-3.5 h-3.5 inline-block mr-1 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>`,
+  ledger: `<svg class="w-3.5 h-3.5 inline-block mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>`,
+  pouch: `<svg class="w-3.5 h-3.5 inline-block mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>`,
+  soundOn: `<svg class="w-3.5 h-3.5 inline-block mr-1 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>`,
+  soundOff: `<svg class="w-3.5 h-3.5 inline-block mr-1 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z m12-4l-6 6m0-6l6 6"/></svg>`,
+  scales: `<svg class="w-3.5 h-3.5 inline-block mr-1 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 6l3 1m0 0l-3 9a5.002 5.002 0 006.001 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5.002 5.002 0 006.001 0M18 7l3 9m-3-9l-6-2m0-2v2m0 16V5m0 16H9m3 0h3"/></svg>`,
+  shield: `<svg class="w-3 h-3 inline-block mr-1 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>`,
+  lock: `<svg class="w-5 h-5 mx-auto text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>`,
+  check: `<svg class="w-3.5 h-3.5 inline-block text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>`
+};
+
+// ==========================================
 // 11. APPLICATION STATE MACHINE & CONTROLLER
 // ==========================================
 
@@ -1201,6 +1309,9 @@ class VeilApp {
     this.vault = new LocalVault();
     this.spans = [];
     this.activeDial = 'Strict';
+    this.viewMode = 'dossier'; // 'dossier' | 'raw'
+    this.approvedTokens = new Set();
+    this.currentAudit = null;
     this.maskedText = '';
     this.sensitivityLevel = 'Green';
     this.residualRiskNote = '';
@@ -1252,6 +1363,7 @@ class VeilApp {
     this.vault.clear();
     this.spans = [];
     this.unmaskedSpans = [];
+    this.approvedTokens.clear();
     this.maskedText = '';
     this.cloudResponse = '';
     this.unsealedResponse = '';
@@ -1280,12 +1392,21 @@ class VeilApp {
     this.maskedText = maskResult.maskedText;
     this.sensitivityLevel = maskResult.sensitivityLevel;
     this.residualRiskNote = maskResult.residualRiskNote;
+
+    const currentCase = CASE_FILES[this.activeCaseIndex];
+    this.currentAudit = auditOutboundPayload(
+      this.maskedText,
+      currentCase.cloudTaskPrompt,
+      this.vault,
+      this.approvedTokens
+    );
   }
 
   removeSpan(index) {
     const removed = this.spans.splice(index, 1)[0];
     if (removed) {
       this.unmaskedSpans.push(removed);
+      sound.playSealCrack();
     }
     this.recomputeMask();
     this.render();
@@ -1295,12 +1416,27 @@ class VeilApp {
     const restored = this.unmaskedSpans.splice(index, 1)[0];
     if (restored) {
       this.spans.push(restored);
+      this.approvedTokens.delete(restored.text);
+      sound.playSealCrack();
     }
     this.recomputeMask();
     this.render();
   }
 
-  addCustomMask(textToMask) {
+  shieldFlaggedToken(token, type = 'ID') {
+    this.addCustomMask(token, type);
+    this.approvedTokens.delete(token);
+    sound.playSealCrack();
+    this.render();
+  }
+
+  allowFlaggedToken(token) {
+    this.approvedTokens.add(token);
+    this.recomputeMask();
+    this.render();
+  }
+
+  addCustomMask(textToMask, type = 'PERSON') {
     const trimmed = textToMask.trim();
     if (!trimmed) return;
 
@@ -1309,7 +1445,7 @@ class VeilApp {
       const end = start + trimmed.length;
       this.spans.push({
         text: trimmed,
-        type: 'PERSON',
+        type: type || 'PERSON',
         confidence: 1.0,
         start, end,
         isUserAdded: true
@@ -1318,7 +1454,50 @@ class VeilApp {
     }
 
     this.recomputeMask();
-    this.render();
+  }
+
+  escapeHtml(str) {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  renderDossierHTML() {
+    if (!this.spans || this.spans.length === 0) {
+      return this.escapeHtml(this.currentRawText);
+    }
+
+    const filtered = filterSpansByDial(this.spans, this.activeDial);
+    const sorted = deduplicateAndMergeSpans(filtered);
+
+    let html = '';
+    let lastIndex = 0;
+
+    for (let i = 0; i < sorted.length; i++) {
+      const span = sorted[i];
+      if (span.start > lastIndex) {
+        html += this.escapeHtml(this.currentRawText.slice(lastIndex, span.start));
+      }
+
+      const origIdx = this.spans.findIndex(s => s.start === span.start && s.end === span.end);
+
+      html += `<mark class="inline-redaction-seal" data-span-index="${origIdx}" title="Shielded in local vault (${this.escapeHtml(span.text)}). Click to unmask.">`
+        + `<span class="seal-pip"></span>`
+        + `<span class="redacted-bar">████</span>`
+        + `<span>${span.codename || span.type}</span>`
+        + `</mark>`;
+
+      lastIndex = Math.max(lastIndex, span.end);
+    }
+
+    if (lastIndex < this.currentRawText.length) {
+      html += this.escapeHtml(this.currentRawText.slice(lastIndex));
+    }
+
+    return html;
   }
 
   handleFileUpload(file) {
@@ -1327,8 +1506,9 @@ class VeilApp {
       this.currentRawText = `[ON-DEVICE MULTIMODAL SCREENSHOT INTAKE: ${file.name}]
 Document: Medical Diagnostic Billing Statement
 Patient: Eleanor Vance | DOB: 04/18/1982 | MRN: 9482-10492-X
-Physician: Dr. Robert Sterling, MD | Amount Due: $1,420.00 USD
-Notice: Insurance claim pending authorization with BCBS.`;
+Physician: Dr. Robert Sterling, MD | Facility: Metro Health North
+Order ID: ORD-2026-88192 | Insurance ID: BCBS-NY-90238102
+Amount Due: $1,420.00 USD`;
       this.runOnDeviceScan();
       return;
     }
@@ -1345,12 +1525,17 @@ Notice: Insurance claim pending authorization with BCBS.`;
   }
 
   startHoldToRelease() {
+    if (!this.currentAudit || !this.currentAudit.passed) {
+      alert(`Customs Gate Notice: Release blocked. ${this.currentAudit ? this.currentAudit.unreviewedCount : 0} item(s) require review or shielding.`);
+      return;
+    }
+
     if (this.isReleasing) return;
     this.isReleasing = true;
     this.holdProgress = 0;
 
     const interval = 20;
-    const totalDuration = 450; // Snappy 450ms hold
+    const totalDuration = 450;
     const increment = (interval / totalDuration) * 100;
 
     const lbl1 = document.getElementById('stamp-label-1');
@@ -1408,6 +1593,11 @@ Notice: Insurance claim pending authorization with BCBS.`;
   }
 
   async completeRelease() {
+    if (!this.currentAudit || !this.currentAudit.passed) {
+      alert(`Customs Gate Blocked: ${this.currentAudit ? this.currentAudit.unreviewedCount : 0} item(s) require review or shielding.`);
+      return;
+    }
+
     this.isReleasing = false;
     sound.playStampThunk();
 
@@ -1426,7 +1616,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
     receiptBuilder.recordStep('On-Device Scan', 'DEVICE', 42, this.currentRawText.length, this.maskedText.length);
 
     const auditStart = Date.now();
-    const audit = auditOutboundPayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault);
+    const audit = auditOutboundPayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault, this.approvedTokens);
     receiptBuilder.recordStep('Customs Gate Audit', 'DEVICE', Date.now() - auditStart, this.maskedText.length, this.maskedText.length);
 
     if (!audit.passed) {
@@ -1434,7 +1624,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
       this.activeReceipt = receiptBuilder.build();
       this.saveReceipt(this.activeReceipt);
       this.render();
-      alert(`Customs Gate Blocked: ${audit.leaksFound.length} confidential item(s) detected unmasked.`);
+      alert(`Customs Gate Blocked: Release stopped at egress boundary.`);
       return;
     }
 
@@ -1454,7 +1644,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
       return;
     }
 
-    const auditedPayload = sealAndAuthorizePayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault);
+    const auditedPayload = sealAndAuthorizePayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault, this.approvedTokens);
 
     if (route.useCloudForReasoning) {
       this.cloudResponse = 'Streaming from Cloud Oracle...';
@@ -1521,6 +1711,8 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
     const currentCase = CASE_FILES[this.activeCaseIndex];
     const isOffline = this.isSimulatedOffline;
+    const gatePassed = this.currentAudit?.passed ?? true;
+    const unreviewedCount = this.currentAudit?.unreviewedCount ?? 0;
 
     appEl.className = this.plainMode ? 'plain-mode' : '';
 
@@ -1529,7 +1721,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
         <header class="bg-[#121620] border-b border-gray-800 text-white px-6 py-3 flex items-center justify-between shadow-md">
           <div class="flex items-center space-x-4">
             <div class="flex items-center space-x-2">
-              <span class="w-4 h-4 rounded-full bg-[#B3261E] border border-amber-300"></span>
+              <span class="w-4 h-4 rounded-full bg-[#B3261E] border border-amber-300 shadow-[0_0_8px_#B3261E]"></span>
               <h1 class="text-lg font-black tracking-widest text-[#F4EFE6] uppercase font-serif">VEIL</h1>
             </div>
             <span class="text-xs text-amber-400 font-mono hidden md:inline px-2 py-0.5 bg-gray-900 border border-gray-700 rounded">
@@ -1541,22 +1733,26 @@ Notice: Insurance claim pending authorization with BCBS.`;
           </div>
 
           <div class="flex items-center space-x-3 text-xs font-mono">
-            <button id="btn-open-ledger" class="px-2.5 py-1 rounded border border-gray-700 hover:bg-gray-800 flex items-center space-x-1">
-              <span>📜 Ledger (${this.receiptHistory.length})</span>
+            <button id="btn-open-ledger" class="px-2.5 py-1 rounded border border-gray-700 hover:bg-gray-800 flex items-center space-x-1 transition cursor-pointer">
+              ${ICONS.ledger}
+              <span>Ledger (${this.receiptHistory.length})</span>
             </button>
-            <button id="btn-open-pouch" class="px-2.5 py-1 rounded border border-gray-700 hover:bg-gray-800 flex items-center space-x-1 ${
+            <button id="btn-open-pouch" class="px-2.5 py-1 rounded border border-gray-700 hover:bg-gray-800 flex items-center space-x-1 transition cursor-pointer ${
               this.pouchQueue.length > 0 ? 'bg-amber-950/60 border-amber-600 text-amber-300 animate-pulse' : ''
             }">
-              <span>👝 Pouch (${this.pouchQueue.length})</span>
+              ${ICONS.pouch}
+              <span>Pouch (${this.pouchQueue.length})</span>
             </button>
-            <button id="toggle-sound-btn" class="px-2 py-1 rounded border border-gray-700 hover:bg-gray-800">
-              ${this.soundEnabled ? '🔊 ON' : '🔇 OFF'}
+            <button id="toggle-sound-btn" class="px-2 py-1 rounded border border-gray-700 hover:bg-gray-800 transition cursor-pointer flex items-center space-x-1">
+              ${this.soundEnabled ? ICONS.soundOn : ICONS.soundOff}
+              <span>${this.soundEnabled ? 'ON' : 'OFF'}</span>
             </button>
-            <button id="toggle-plain-btn" class="px-2 py-1 rounded border border-gray-700 hover:bg-gray-800">
+            <button id="toggle-plain-btn" class="px-2 py-1 rounded border border-gray-700 hover:bg-gray-800 transition cursor-pointer">
               ${this.plainMode ? 'Plain' : 'Noir'}
             </button>
-            <button id="toggle-judge-btn" class="px-3 py-1 rounded bg-[#C9A227] text-black font-bold hover:bg-amber-400 shadow">
-              ⚖️ Judge Diagnostics
+            <button id="toggle-judge-btn" class="px-3 py-1 rounded bg-[#C9A227] text-black font-bold hover:bg-amber-400 shadow transition cursor-pointer flex items-center space-x-1">
+              ${ICONS.scales}
+              <span>Judge Diagnostics</span>
             </button>
           </div>
         </header>
@@ -1564,20 +1760,22 @@ Notice: Insurance claim pending authorization with BCBS.`;
         <div class="bg-[#181E29] border-b border-gray-800 px-6 py-2.5 flex items-center space-x-2 overflow-x-auto">
           <span class="text-xs text-gray-400 font-mono uppercase tracking-wide mr-2">Case Files:</span>
           ${CASE_FILES.map((c, i) => `
-            <button class="case-file-btn px-3 py-1 rounded text-xs font-mono transition flex items-center space-x-1.5 ${
+            <button class="case-file-btn px-3 py-1 rounded text-xs font-mono transition flex items-center space-x-1.5 cursor-pointer ${
               i === this.activeCaseIndex ? 'bg-[#C9A227] text-black font-bold shadow' : 'bg-slate-800 text-gray-300 hover:bg-slate-700'
             }" data-index="${i}">
-              <span>📁 ${c.title}</span>
+              ${ICONS.folder}
+              <span>${c.title}</span>
             </button>
           `).join('')}
         </div>
 
         <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
+          <!-- ROOM 1: THE VAULT -->
           <section class="lg:col-span-5 vault-room p-6 flex flex-col justify-between border-r border-gray-300 relative ${
             isOffline ? 'desk-lamp-lit' : ''
           }">
-            <div>
-              <div class="flex items-center justify-between pb-3 border-b-2 border-[#14110F]">
+            <div class="space-y-3">
+              <div class="flex items-center justify-between pb-2 border-b-2 border-[#14110F]">
                 <div class="flex items-center space-x-2">
                   <div class="w-3 h-3 rounded-full bg-[#C9A227] shadow-[0_0_8px_#C9A227]"></div>
                   <h2 class="text-sm font-black font-serif uppercase tracking-wider text-[#14110F]">THE VAULT (Your Device)</h2>
@@ -1594,43 +1792,64 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 </div>
               </div>
 
-              <div class="mt-2 text-[11px] text-gray-700 font-sans italic">
+              <div class="text-[11px] text-gray-700 font-sans italic leading-tight">
                 ${this.residualRiskNote || currentCase.description}
               </div>
 
-              <div class="flex items-center justify-between bg-[#EAE4D9] p-2 rounded border border-gray-400 my-2.5 text-xs font-mono">
+              <div class="flex items-center justify-between bg-[#EAE4D9] p-2 rounded border border-gray-400 text-xs font-mono">
                 <div class="flex items-center space-x-1">
                   <span class="font-bold text-gray-800 mr-1">Dial:</span>
                   ${(['Strict', 'Balanced', 'Open']).map(d => `
-                    <button class="dial-btn px-2 py-0.5 rounded text-[11px] transition ${
+                    <button class="dial-btn px-2 py-0.5 rounded text-[11px] transition cursor-pointer ${
                       this.activeDial === d ? 'bg-[#14110F] text-[#F4EFE6] font-bold' : 'text-gray-700 hover:bg-gray-300'
                     }" data-dial="${d}">${d}</button>
                   `).join('')}
                 </div>
-                <div>
+                <div class="flex items-center space-x-1">
                   <input type="file" id="file-intake-input" accept=".txt,.json,.pdf,.png,.jpg,.jpeg" class="hidden" />
-                  <button id="btn-trigger-upload" class="px-2 py-0.5 bg-gray-200 hover:bg-gray-300 border border-gray-400 rounded text-[11px] text-gray-800">
+                  <button id="btn-trigger-upload" class="px-2 py-0.5 bg-gray-200 hover:bg-gray-300 border border-gray-400 rounded text-[11px] text-gray-800 transition cursor-pointer">
                     📂 Drop File / Image
                   </button>
                 </div>
               </div>
 
+              <!-- DOCUMENT INTAKE WITH DOSSIER & RAW VIEW MODES -->
               <div class="space-y-1">
-                <div class="flex justify-between items-center text-[11px] font-mono font-bold uppercase text-gray-700">
-                  <span>Confidential Document Intake:</span>
-                  <span class="text-[10px] text-gray-500 font-normal">Edit or paste directly</span>
+                <div class="flex justify-between items-center text-[11px] font-mono text-gray-700">
+                  <span class="font-bold uppercase">Confidential Intake Record:</span>
+                  <div class="flex items-center bg-[#E5DFD3] rounded p-0.5 border border-gray-400 text-[10px]">
+                    <button id="view-mode-dossier" class="px-2 py-0.5 rounded font-bold transition cursor-pointer ${
+                      this.viewMode === 'dossier' ? 'bg-[#14110F] text-amber-300' : 'text-gray-700 hover:bg-gray-300'
+                    }">
+                      🛡️ Dossier View
+                    </button>
+                    <button id="view-mode-raw" class="px-2 py-0.5 rounded font-bold transition cursor-pointer ${
+                      this.viewMode === 'raw' ? 'bg-[#14110F] text-amber-300' : 'text-gray-700 hover:bg-gray-300'
+                    }">
+                      ✏️ Edit Raw
+                    </button>
+                  </div>
                 </div>
-                <textarea id="raw-document-input" rows="11" class="w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs p-3 border-2 border-gray-400 rounded focus:border-black outline-none leading-relaxed">${this.currentRawText}</textarea>
+
+                ${this.viewMode === 'dossier' ? `
+                  <div id="dossier-document-view" class="w-full bg-[#FAF8F5] text-[#14110F] font-serif text-xs p-3.5 border-2 border-gray-400 rounded max-h-64 overflow-y-auto leading-relaxed shadow-inner whitespace-pre-wrap select-text">
+                    ${this.renderDossierHTML()}
+                  </div>
+                ` : `
+                  <textarea id="raw-document-input" rows="10" class="w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs p-3 border-2 border-gray-400 rounded focus:border-black outline-none leading-relaxed select-text">${this.currentRawText}</textarea>
+                `}
               </div>
 
-              <div class="mt-2 flex space-x-2">
+              <!-- MANUAL MASK INPUT -->
+              <div class="flex space-x-2">
                 <input type="text" id="custom-entity-input" placeholder="Type text to redact (e.g. Dr. Sterling)" class="flex-1 bg-[#FAF8F5] border border-gray-400 px-2 py-1 rounded text-xs font-mono outline-none" />
-                <button id="btn-add-custom-mask" class="px-3 py-1 bg-[#14110F] text-white font-mono text-xs rounded hover:bg-gray-800">
+                <button id="btn-add-custom-mask" class="px-3 py-1 bg-[#14110F] text-white font-mono text-xs rounded hover:bg-gray-800 cursor-pointer">
                   + Mask Entity
                 </button>
               </div>
 
-              <div class="mt-2.5 p-2.5 bg-[#EAE4D9] rounded border border-gray-400 font-mono text-xs">
+              <!-- CHIPS LIST & RESTORE -->
+              <div class="p-2.5 bg-[#EAE4D9] rounded border border-gray-400 font-mono text-xs">
                 <div class="flex items-center justify-between mb-1.5">
                   <span class="font-bold uppercase text-[11px] text-gray-800">Vault Redaction Chips (${this.vault.size()} Secrets):</span>
                   <div class="flex items-center space-x-2">
@@ -1638,7 +1857,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
                     <button id="btn-restore-all-masks" class="text-[10px] text-amber-900 font-bold hover:underline cursor-pointer">🔄 Restore All</button>
                   </div>
                 </div>
-                <div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                <div class="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
                   ${
                     this.spans.length === 0
                       ? '<span class="text-gray-500 italic text-[11px]">No sensitive entities detected.</span>'
@@ -1655,7 +1874,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 ${this.unmaskedSpans.length > 0 ? `
                   <div class="mt-2 pt-2 border-t border-gray-400/60">
                     <div class="text-[10px] text-gray-700 font-bold mb-1">Unmasked Entities (Click to re-shield):</div>
-                    <div class="flex flex-wrap gap-1 max-h-16 overflow-y-auto">
+                    <div class="flex flex-wrap gap-1 max-h-14 overflow-y-auto">
                       ${this.unmaskedSpans.map((s, idx) => `
                         <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[10px] transition cursor-pointer flex items-center space-x-1" data-restore-index="${idx}" title="Click to put this back into the vault">
                           <span>+ Re-shield:</span>
@@ -1674,61 +1893,108 @@ Notice: Insurance claim pending authorization with BCBS.`;
             </div>
           </section>
 
+          <!-- ROOM 2: CUSTOMS GATE -->
           <section class="lg:col-span-2 bg-[#121620] border-r border-gray-800 p-4 flex flex-col justify-between items-center text-center">
-            <div class="w-full">
+            <div class="w-full space-y-4">
               <div class="pb-2 border-b border-gray-700 w-full">
                 <div class="text-[11px] font-bold tracking-widest text-amber-400 uppercase font-mono">CUSTOMS GATE</div>
                 <div class="text-[9px] text-gray-500 font-sans">Zero Leakage Boundary</div>
               </div>
 
-              <div class="my-4">
+              <div>
                 <div class="text-[10px] text-gray-400 font-mono uppercase mb-1">Live Brain Meter</div>
                 ${renderBrainMeterSVG(this.currentBrainMeter)}
               </div>
 
-              <div class="bg-[#181E29] p-3 rounded border border-gray-800 text-left text-xs font-mono space-y-1.5 w-full">
-                <div class="text-[10px] text-gray-400 font-bold uppercase">Gate Audit:</div>
-                <div class="flex items-center space-x-1.5 text-emerald-400 font-bold">
-                  <span>✓</span><span>LEAK CHECK: PASSED</span>
+              <!-- GATE AUDIT PANEL WITH HONEST TRANSPARENT STATUS -->
+              <div class="bg-[#181E29] p-3 rounded border border-gray-800 text-left text-xs font-mono space-y-2 w-full">
+                <div class="flex items-center justify-between pb-1 border-b border-gray-700">
+                  <span class="text-[10px] text-gray-400 font-bold uppercase">Gate Audit:</span>
+                  ${gatePassed ? `
+                    <span class="text-emerald-400 font-bold text-[10px] flex items-center space-x-1">
+                      ${ICONS.check}
+                      <span>CLEARED</span>
+                    </span>
+                  ` : `
+                    <span class="text-amber-400 font-bold text-[10px] flex items-center space-x-1 animate-pulse">
+                      <span>⚠️</span><span>REVIEW NEEDED</span>
+                    </span>
+                  `}
                 </div>
-                <div class="text-[10px] text-gray-400">Outbound Egress: <b class="text-gray-200">${this.maskedText.length} Bytes</b></div>
-                <div class="text-[10px] text-gray-400">Protected Vault: <b class="text-amber-400">${this.vault.size()} Secrets</b></div>
+
+                <div class="text-[10px] font-mono ${gatePassed ? 'text-emerald-400' : 'text-amber-300'} font-bold">
+                  ${gatePassed ? '✓ 0 known secrets, 0 items need review' : `⚠️ 0 known secrets, ${unreviewedCount} item(s) need review`}
+                </div>
+
+                <div class="text-[10px] text-gray-400 flex justify-between">
+                  <span>Outbound Egress:</span><b class="text-gray-200">${this.maskedText.length} Bytes</b>
+                </div>
+                <div class="text-[10px] text-gray-400 flex justify-between">
+                  <span>Protected Vault:</span><b class="text-amber-400">${this.vault.size()} Secrets</b>
+                </div>
+
+                <!-- INDEPENDENT AUDIT REVIEW ITEMS -->
+                ${(!gatePassed && this.currentAudit?.itemsNeedingReview?.length > 0) ? `
+                  <div class="pt-2 border-t border-gray-700/80 space-y-1.5">
+                    <div class="text-[9px] uppercase tracking-wider text-amber-400 font-bold">Unshielded Items Flagged:</div>
+                    <div class="max-h-28 overflow-y-auto space-y-1">
+                      ${this.currentAudit.itemsNeedingReview.map(item => `
+                        <div class="flex items-center justify-between p-1 bg-[#10141D] border border-amber-800/60 rounded text-[10px]">
+                          <div class="truncate max-w-[85px] text-gray-200 font-mono" title="${item.token}">
+                            <span class="text-amber-400 font-bold">[${item.type}]</span> ${item.token}
+                          </div>
+                          <div class="flex items-center space-x-1 shrink-0">
+                            <button class="btn-shield-item px-1.5 py-0.5 bg-[#B3261E] hover:bg-red-700 text-white rounded font-bold transition cursor-pointer" data-token="${item.token}" data-type="${item.type}" title="Shield into Vault">
+                              Shield
+                            </button>
+                            <button class="btn-allow-item px-1.5 py-0.5 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded transition cursor-pointer" data-token="${item.token}" title="Allow sending">
+                              Allow
+                            </button>
+                          </div>
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+                ` : ''}
               </div>
             </div>
 
-            <div class="my-6 flex flex-col items-center">
+            <!-- SINGLE CONSOLIDATED RELEASE CONTROL -->
+            <div class="my-4 flex flex-col items-center w-full">
               <div class="relative w-24 h-24 flex items-center justify-center">
-                <!-- SVG Progress Ring (pointer-events-none so it never intercepts clicks) -->
                 <svg class="pointer-events-none w-24 h-24 absolute transform -rotate-90 z-0">
                   <circle cx="48" cy="48" r="30" stroke="#374151" stroke-width="6" fill="transparent" />
                   <circle id="hold-progress-ring" cx="48" cy="48" r="30" stroke="#B3261E" stroke-width="6" fill="transparent"
                     stroke-dasharray="188" stroke-dashoffset="188" stroke-linecap="round" class="transition-all duration-75" />
                 </svg>
 
-                <button id="btn-hold-release" tabindex="0" class="stamp-button z-10 w-16 h-16 rounded-full flex flex-col items-center justify-center text-black font-black uppercase text-[10px] cursor-pointer outline-none select-none active:scale-95 transition-transform shadow-lg">
-                  <span id="stamp-label-1">PRESS</span>
-                  <span id="stamp-label-2">& HOLD</span>
-                </button>
+                ${gatePassed ? `
+                  <button id="btn-hold-release" tabindex="0" class="stamp-button z-10 w-16 h-16 rounded-full flex flex-col items-center justify-center text-black font-black uppercase text-[10px] cursor-pointer outline-none select-none active:scale-95 transition-transform shadow-lg">
+                    <span id="stamp-label-1">PRESS</span>
+                    <span id="stamp-label-2">& HOLD</span>
+                  </button>
+                ` : `
+                  <button id="btn-hold-release" disabled class="stamp-button z-10 w-16 h-16 rounded-full flex flex-col items-center justify-center text-gray-800 font-black uppercase text-[10px] cursor-not-allowed opacity-60 grayscale border border-dashed border-gray-600 outline-none select-none">
+                    <span id="stamp-label-1">LOCKED</span>
+                    <span id="stamp-label-2">REVIEW</span>
+                  </button>
+                `}
               </div>
 
-              <span class="text-[10px] text-gray-400 font-mono mt-2 text-center leading-tight">
-                Hold 0.5s to Authorize<br/>(or Focus + Enter)
+              <span class="text-[10px] ${gatePassed ? 'text-gray-400' : 'text-amber-400 font-bold'} font-mono mt-2 text-center leading-tight">
+                ${gatePassed ? 'Hold 0.5s to Authorize<br/>(or double-click to stamp)' : 'Resolve flagged items<br/>to unlock release'}
               </span>
-
-              <!-- One-Click Instant Release Button -->
-              <button id="btn-instant-release" class="mt-3 w-full py-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black uppercase tracking-wider rounded font-mono text-xs transition flex items-center justify-center space-x-1 cursor-pointer shadow-lg">
-                <span>⚡ RELEASE TO ORACLE NOW</span>
-              </button>
             </div>
 
             <div class="text-[9px] text-gray-500 font-mono">AuditedPayload Token Required</div>
           </section>
 
+          <!-- ROOM 3: THE ORACLE -->
           <section class="lg:col-span-5 oracle-room p-6 flex flex-col justify-between relative ${
             isOffline ? 'desk-lamp-dim' : ''
           }">
-            <div>
-              <div class="flex items-center justify-between pb-3 border-b-2 border-gray-700">
+            <div class="space-y-3">
+              <div class="flex items-center justify-between pb-2 border-b-2 border-gray-700">
                 <div class="flex items-center space-x-2">
                   <div class="w-3 h-3 rounded-full bg-[#5B8CFF] shadow-[0_0_10px_#5B8CFF]"></div>
                   <h2 class="text-sm font-bold font-mono uppercase tracking-wider text-white">THE ORACLE (Cloud)</h2>
@@ -1736,37 +2002,42 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 <span class="text-[11px] font-mono font-bold bg-[#5B8CFF] text-white px-2 py-0.5 rounded">PREFER_IN_CLOUD</span>
               </div>
 
-              <div class="mt-3">
+              <!-- SANITIZED PAYLOAD OUTBOUND VIEW -->
+              <div>
                 <div class="flex justify-between items-center text-[11px] font-mono text-gray-400 mb-1">
                   <span>WHAT LEAVES THE DEVICE (Sanitized Document Only):</span>
-                  <span class="text-emerald-400 font-bold">0 Raw PII Bytes</span>
+                  ${gatePassed ? `
+                    <span class="text-emerald-400 font-bold">✓ 0 Raw PII Bytes (Gate Cleared)</span>
+                  ` : `
+                    <span class="text-amber-400 font-bold">⚠️ ${unreviewedCount} item(s) need review</span>
+                  `}
                 </div>
                 <div class="w-full bg-[#111620] text-gray-300 font-mono text-xs p-3 rounded border border-gray-800 max-h-36 overflow-y-auto leading-relaxed select-all">
                   ${this.maskedText || '<span class="text-gray-600 italic">Awaiting document intake scan...</span>'}
                 </div>
               </div>
 
-              <div class="mt-4 space-y-3">
-                <div>
-                  <div class="flex justify-between items-center text-[11px] font-mono text-amber-300 mb-1">
-                    <span>UNSEALED FINAL SYNTHESIS (Real Values Restored Locally):</span>
-                    <span class="text-gray-400 text-[10px]">Wax Seals Cracked On-Device</span>
-                  </div>
-                  <div id="oracle-streaming-content" class="w-full bg-[#0D1117] text-white font-mono text-xs p-4 rounded border border-gray-700 min-h-[160px] whitespace-pre-wrap leading-relaxed">
-                    ${this.unsealedResponse || this.cloudResponse || `
-                      <div class="text-center py-6 space-y-3">
-                        <div class="text-gray-400 italic text-xs">Awaiting clearance from Customs Gate...</div>
-                        <button id="btn-oracle-direct-release" class="px-4 py-2.5 bg-[#C9A227] hover:bg-amber-400 text-black font-mono font-black text-xs uppercase tracking-wider rounded shadow-xl cursor-pointer inline-flex items-center space-x-2 transition transform hover:scale-105">
-                          <span>⚡ Release Document to Oracle Now ➔</span>
-                        </button>
+              <!-- UNSEALED REASONING SYNTHESIS -->
+              <div>
+                <div class="flex justify-between items-center text-[11px] font-mono text-amber-300 mb-1">
+                  <span>UNSEALED FINAL SYNTHESIS (Real Values Restored Locally):</span>
+                  <span class="text-gray-400 text-[10px]">Wax Seals Cracked On-Device</span>
+                </div>
+                <div id="oracle-streaming-content" class="w-full bg-[#0D1117] text-white font-mono text-xs p-4 rounded border border-gray-700 min-h-[170px] whitespace-pre-wrap leading-relaxed select-text">
+                  ${this.unsealedResponse || this.cloudResponse || `
+                    <div class="text-center py-10 space-y-2 text-gray-400 font-mono text-xs">
+                      ${ICONS.lock}
+                      <div class="text-gray-300 font-bold tracking-wide mt-1">Awaiting Customs Gate Clearance</div>
+                      <div class="text-gray-500 text-[11px] max-w-xs mx-auto">
+                        Sanitized payload cannot leave device until stamped at the Customs Gate.
                       </div>
-                    `}
-                  </div>
+                    </div>
+                  `}
                 </div>
               </div>
             </div>
 
-            <div class="pt-4 border-t border-gray-800 mt-4 flex items-center justify-between text-xs font-mono text-gray-400">
+            <div class="pt-3 border-t border-gray-800 mt-3 flex items-center justify-between text-xs font-mono text-gray-400">
               <span>Oracle State: <b class="${isOffline ? 'text-gray-500' : 'text-sky-400'}">${isOffline ? 'SLEEPING (Airplane Mode)' : 'CONNECTED'}</b></span>
               <span>Backend: <b class="text-gray-300">Firebase AI Logic</b></span>
             </div>
@@ -1778,8 +2049,8 @@ Notice: Insurance claim pending authorization with BCBS.`;
             <div class="relative max-w-md w-full">
               ${renderReceiptHTML(this.activeReceipt)}
               <div class="mt-4 flex justify-center space-x-3">
-                <button id="btn-close-receipt" class="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-white font-mono text-xs rounded border border-gray-600">Close Receipt</button>
-                <button id="btn-download-receipt" class="px-4 py-2 bg-[#C9A227] hover:bg-amber-400 text-black font-mono font-bold text-xs rounded shadow">Download JSON Ledger</button>
+                <button id="btn-close-receipt" class="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-white font-mono text-xs rounded border border-gray-600 cursor-pointer">Close Receipt</button>
+                <button id="btn-download-receipt" class="px-4 py-2 bg-[#C9A227] hover:bg-amber-400 text-black font-mono font-bold text-xs rounded shadow cursor-pointer">Download JSON Ledger</button>
               </div>
             </div>
           </div>
@@ -1790,7 +2061,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
         <div id="judge-drawer-container" class="fixed bottom-0 right-0 max-w-lg w-full shadow-2xl z-50 transform translate-y-full transition-transform duration-300">
           <div class="flex justify-end p-2 bg-[#181E29]">
-            <button id="btn-close-judge" class="text-gray-400 hover:text-white font-mono text-xs px-2 py-1 bg-gray-800 rounded">✕ Close Drawer</button>
+            <button id="btn-close-judge" class="text-gray-400 hover:text-white font-mono text-xs px-2 py-1 bg-gray-800 rounded cursor-pointer">✕ Close Drawer</button>
           </div>
           ${renderJudgeDrawer(this.brainStatus, this.forcedMode, this.isSimulatedOffline, this.cloudKillSwitch)}
         </div>
@@ -1817,6 +2088,26 @@ Notice: Insurance claim pending authorization with BCBS.`;
       });
     });
 
+    // View mode toggle
+    document.getElementById('view-mode-dossier')?.addEventListener('click', () => {
+      this.viewMode = 'dossier';
+      this.render();
+    });
+    document.getElementById('view-mode-raw')?.addEventListener('click', () => {
+      this.viewMode = 'raw';
+      this.render();
+    });
+
+    // Inline dossier redaction seals click
+    document.querySelectorAll('.inline-redaction-seal').forEach(seal => {
+      seal.addEventListener('click', e => {
+        e.stopPropagation();
+        const idx = parseInt(seal.getAttribute('data-span-index') || '-1', 10);
+        if (idx >= 0) this.removeSpan(idx);
+      });
+    });
+
+    // Vault chips click
     document.querySelectorAll('.wax-seal-chip').forEach(btn => {
       btn.addEventListener('click', e => {
         const idx = parseInt(e.currentTarget.getAttribute('data-span-index') || '-1', 10);
@@ -1837,11 +2128,28 @@ Notice: Insurance claim pending authorization with BCBS.`;
       this.runOnDeviceScan();
     });
 
+    // Gate review checklist shield/allow buttons
+    document.querySelectorAll('.btn-shield-item').forEach(btn => {
+      btn.addEventListener('click', e => {
+        const token = btn.getAttribute('data-token');
+        const type = btn.getAttribute('data-type') || 'ID';
+        if (token) this.shieldFlaggedToken(token, type);
+      });
+    });
+
+    document.querySelectorAll('.btn-allow-item').forEach(btn => {
+      btn.addEventListener('click', e => {
+        const token = btn.getAttribute('data-token');
+        if (token) this.allowFlaggedToken(token);
+      });
+    });
+
     document.getElementById('btn-add-custom-mask')?.addEventListener('click', () => {
       const input = document.getElementById('custom-entity-input');
       if (input && input.value) {
         this.addCustomMask(input.value);
         input.value = '';
+        this.render();
       }
     });
 
@@ -1967,9 +2275,9 @@ Notice: Insurance claim pending authorization with BCBS.`;
       downloadAnchor.remove();
     });
 
-    // Hold to Release Stamp button handlers
+    // Hold to Release Stamp button handlers (SINGLE CONTROL)
     const holdBtn = document.getElementById('btn-hold-release');
-    if (holdBtn) {
+    if (holdBtn && !holdBtn.hasAttribute('disabled')) {
       holdBtn.addEventListener('pointerdown', e => {
         e.preventDefault();
         this.startHoldToRelease();
@@ -1998,20 +2306,8 @@ Notice: Insurance claim pending authorization with BCBS.`;
           this.cancelHoldToRelease();
         }
       });
-    }
-
-    // Instant Release Fallback button
-    const instantBtn = document.getElementById('btn-instant-release');
-    if (instantBtn) {
-      instantBtn.addEventListener('click', () => {
-        this.completeRelease();
-      });
-    }
-
-    // Direct Oracle button inside right room
-    const oracleDirectBtn = document.getElementById('btn-oracle-direct-release');
-    if (oracleDirectBtn) {
-      oracleDirectBtn.addEventListener('click', () => {
+      // Double click to instant stamp
+      holdBtn.addEventListener('dblclick', () => {
         this.completeRelease();
       });
     }

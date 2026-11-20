@@ -39,7 +39,7 @@ try {
 }
 
 import type { AuditedPayload, SensitiveSpan } from './types.ts';
-import { scanWithRules } from './rulesScanner.ts';
+import { scanWithRules, NON_ENTITY_VOCABULARY } from './rulesScanner.ts';
 
 export interface BrainStatus {
   onDeviceAvailable: boolean;
@@ -206,8 +206,8 @@ export class BrainOrchestrator {
       let match: RegExpExecArray | null;
       while ((match = nameRegex.exec(rawText)) !== null) {
         const text = match[0];
-        // Filter out common sentence start false positives
-        if (!['The Cloud', 'The Customs', 'Border Receipt', 'Medical Translator', 'Contract Red', 'Money Letter', 'Reply Drafter'].includes(text)) {
+        // Filter out table headers, document vocabulary, and clinical terminology
+        if (!NON_ENTITY_VOCABULARY.has(text) && !/\b(?:Description|Interval|Value|Blood|Panel|Services|Agreement|Notice|Impression|Record|System|North|South|East|West|Glucose|Normal|Flag)\b/i.test(text)) {
           modelSpans.push({
             text,
             type: 'PERSON',

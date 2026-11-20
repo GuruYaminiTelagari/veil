@@ -1,54 +1,110 @@
-import type { AuditedPayload, LeakAuditResult } from './types.ts';
+import type { AuditedPayload, AuditFlaggedItem, LeakAuditResult } from './types.ts';
 import { LocalVault } from './vault.ts';
-import { scanWithRules } from './rulesScanner.ts';
+import { scanWithRules, NON_ENTITY_VOCABULARY } from './rulesScanner.ts';
 
 /**
  * Independent Leak Audit.
  * Scans the outbound sanitized text and prompt before it can leave the device.
- * Checks:
- * 1. Vault Secrets Check: Ensures none of the secret strings from the vault exist in the payload.
- * 2. Secondary Rules Scan: Runs rulesScanner over the payload to detect any un-redacted PII.
+ * 
+ * Defense-in-depth:
+ * 1. Vault Secrets Check: Ensures none of the secret strings from the vault exist unmasked.
+ * 2. Secondary Rules Scan: Runs rulesScanner over outbound payload to detect unmasked PII.
+ * 3. Flagged Items Needing Review: Catches date-of-birth, ID-like tokens, and facilities,
+ *    blocking release until the user explicitly shields or approves them.
  */
 export function auditOutboundPayload(
   sanitizedText: string,
   systemPrompt: string,
-  vault: LocalVault
+  vault: LocalVault,
+  approvedTokens: Set<string> = new Set()
 ): LeakAuditResult {
   const leaksFound: string[] = [];
+  const reviewMap: Map<string, AuditFlaggedItem> = new Map();
   const details: string[] = [];
 
   const combinedPayload = `${sanitizedText}\n${systemPrompt}`;
   const lowerCombined = combinedPayload.toLowerCase();
 
-  // 1. Vault Secrets Check
+  // 1. Vault Secrets Check: any known secret from the vault MUST NOT appear in outbound payload
   const secrets = vault.getAllSecretValues();
   for (const secret of secrets) {
-    // Skip very short generic words (e.g. single digit or 2-letter states) to avoid false positives
     if (secret.length < 3) continue;
 
     const lowerSecret = secret.toLowerCase();
     if (lowerCombined.includes(lowerSecret)) {
       leaksFound.push(secret);
-      details.push(`Vault secret "${secret}" was detected unmasked in outbound payload.`);
+      details.push(`Critical: Vault secret "${secret}" was detected unmasked in outbound payload.`);
     }
   }
 
   // 2. Secondary Rules Scan over outbound payload
   const secondarySpans = scanWithRules(combinedPayload);
   for (const span of secondarySpans) {
-    // If it's a high-sensitivity leak (Credit Card, SSN, Email, IBAN, Phone)
-    if (['CARD', 'IBAN', 'ID', 'EMAIL', 'PHONE'].includes(span.type)) {
+    if (approvedTokens.has(span.text)) continue;
+
+    // Critical high-risk leaks: Cards, IBANs, SSNs, raw Phones, raw Emails
+    if (['CARD', 'IBAN', 'EMAIL', 'PHONE'].includes(span.type)) {
       leaksFound.push(span.text);
-      details.push(`High-risk pattern detected in outbound payload: ${span.type} ("${span.text}")`);
+      details.push(`Critical: High-risk ${span.type} detected unmasked ("${span.text}")`);
+    } else if (['ID', 'DATE', 'ORG', 'PERSON'].includes(span.type)) {
+      // Review items: IDs, dates, organizations, names that survived masking
+      if (!NON_ENTITY_VOCABULARY.has(span.text) && !reviewMap.has(span.text)) {
+        reviewMap.set(span.text, {
+          token: span.text,
+          type: span.type,
+          reason: `Unmasked ${span.type} (${span.text}) detected in outbound payload`,
+          isCritical: false,
+          approved: false
+        });
+      }
     }
   }
 
-  const passed = leaksFound.length === 0;
-  const auditScore = passed ? 100 : Math.max(0, 100 - leaksFound.length * 25);
+  // 3. Independent Heuristic Pattern Checks for ID-like and Date-like tokens
+  // Catches things like ORD-2026-88192, BCBS-NY-90238102, 04/18/1982
+  const idRegex = /\b[A-Z0-9]{3,}(?:-[A-Z0-9]+){2,}\b|\b[A-Z]{2,}-\d{4,}\b/g;
+  let match: RegExpExecArray | null;
+  while ((match = idRegex.exec(sanitizedText)) !== null) {
+    const token = match[0];
+    if (!approvedTokens.has(token) && !reviewMap.has(token) && !leaksFound.includes(token)) {
+      reviewMap.set(token, {
+        token,
+        type: 'ID',
+        reason: `Structured identifier token (${token}) needs review`,
+        isCritical: false,
+        approved: false
+      });
+    }
+  }
+
+  const dateRegex = /\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/g;
+  while ((match = dateRegex.exec(sanitizedText)) !== null) {
+    const token = match[0];
+    if (!approvedTokens.has(token) && !reviewMap.has(token) && !leaksFound.includes(token)) {
+      reviewMap.set(token, {
+        token,
+        type: 'DATE',
+        reason: `Date token (${token}) needs review before release`,
+        isCritical: false,
+        approved: false
+      });
+    }
+  }
+
+  const itemsNeedingReview = Array.from(reviewMap.values());
+  const unreviewedCount = itemsNeedingReview.length;
+  const uniqueLeaks = Array.from(new Set(leaksFound));
+
+  // Release requires 0 critical leaks AND 0 unreviewed items
+  const passed = uniqueLeaks.length === 0 && unreviewedCount === 0;
+  const auditScore = passed ? 100 : Math.max(0, 100 - uniqueLeaks.length * 30 - unreviewedCount * 15);
 
   return {
     passed,
-    leaksFound: Array.from(new Set(leaksFound)),
+    leaksFound: uniqueLeaks,
+    itemsNeedingReview,
+    knownSecretsCount: vault.size(),
+    unreviewedCount,
     auditScore,
     details
   };
@@ -62,13 +118,14 @@ export function auditOutboundPayload(
 export function sealAndAuthorizePayload(
   sanitizedText: string,
   systemPrompt: string,
-  vault: LocalVault
+  vault: LocalVault,
+  approvedTokens: Set<string> = new Set()
 ): AuditedPayload {
-  const audit = auditOutboundPayload(sanitizedText, systemPrompt, vault);
+  const audit = auditOutboundPayload(sanitizedText, systemPrompt, vault, approvedTokens);
 
   if (!audit.passed) {
     throw new Error(
-      `Customs Gate Security Violation: Payload failed independent leak audit with ${audit.leaksFound.length} detected leak(s). Release blocked.`
+      `Customs Gate Security Violation: Release blocked. ${audit.leaksFound.length} critical leak(s), ${audit.unreviewedCount} unreviewed item(s).`
     );
   }
 

@@ -6,6 +6,7 @@ import {
   maskText,
   unsealResponse,
   auditOutboundPayload,
+  sealAndAuthorizePayload,
   isValidLuhn,
   isValidIBAN,
   decideExecutionRoute,
@@ -139,4 +140,62 @@ test('Property 6: Receipt Integrity — step totals and brain metrics match aggr
     const expectedPct = Math.round((deviceSteps / (deviceSteps + cloudSteps)) * 100);
     assert.strictEqual(receipt.onDevicePercentage, expectedPct);
   }
+});
+
+test('Property 7: Customs Gate Independent Audit — flags date, ID, and facility tokens in egress payload', () => {
+  const vault = new LocalVault();
+  // Assume a leaky payload where DOB, ORDER ID, and Insurance ID are present
+  const leakyText = 'PATIENT: PERSON_A DOB: 04/18/1982 ORDER ID: ORD-2026-88192 INSURANCE: BCBS-NY-90238102';
+  const audit = auditOutboundPayload(leakyText, 'Explain lab', vault);
+
+  // Must detect review items and block release
+  assert.strictEqual(audit.passed, false);
+  assert.ok(audit.itemsNeedingReview.length >= 2, `Expected at least 2 items needing review, got ${audit.itemsNeedingReview.length}`);
+  const tokens = audit.itemsNeedingReview.map(i => i.token);
+  assert.ok(tokens.some(t => t.includes('04/18/1982') || t.includes('1982')), 'Must flag date');
+  assert.ok(tokens.some(t => t.includes('ORD-2026-88192') || t.includes('BCBS-NY-90238102')), 'Must flag structured IDs');
+
+  // Attempting to mint AuditedPayload must throw
+  assert.throws(() => {
+    sealAndAuthorizePayload(leakyText, 'Explain lab', vault);
+  }, /Customs Gate Security Violation/);
+});
+
+test('Property 8: Vocabulary Blocklist Guard — generic lab terms are never classified as entities', () => {
+  const genericHeaders = [
+    'Text Description',
+    'Observed Value',
+    'Reference Interval',
+    'Flag Normal',
+    'White Blood',
+    'Red Blood',
+    'Fasting Blood',
+    'Comprehensive Metabolic'
+  ];
+
+  for (const term of genericHeaders) {
+    const testDoc = `Table Results:\n${term}: 140 mg/dL Normal`;
+    const spans = scanWithRules(testDoc);
+    const matched = spans.filter(s => s.text === term);
+    assert.strictEqual(matched.length, 0, `Generic header "${term}" was mistakenly classified as entity`);
+  }
+});
+
+test('Property 9: Approved Tokens Invariant — human-in-the-loop approval allows clearance', () => {
+  const vault = new LocalVault();
+  const textWithOrg = 'Hospital Facility: Metro Health North in Manhattan';
+  // Initially flagged
+  const initialAudit = auditOutboundPayload(textWithOrg, 'Check', vault);
+  assert.strictEqual(initialAudit.passed, false);
+
+  // User explicitly approves sending facility context
+  const approvedTokens = new Set(['Metro Health North']);
+  const approvedAudit = auditOutboundPayload(textWithOrg, 'Check', vault, approvedTokens);
+  assert.strictEqual(approvedAudit.passed, true);
+  assert.strictEqual(approvedAudit.unreviewedCount, 0);
+
+  // Now sealAndAuthorizePayload succeeds!
+  const payload = sealAndAuthorizePayload(textWithOrg, 'Check', vault, approvedTokens);
+  assert.strictEqual(payload.auditPassed, true);
+  assert.ok(payload.charsSent > 0);
 });
