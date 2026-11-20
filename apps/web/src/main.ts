@@ -160,12 +160,20 @@ Notice: Insurance claim pending authorization with BCBS.`;
   }
 
   private startHoldToRelease() {
+    if (this.isReleasing) return;
     this.isReleasing = true;
     this.holdProgress = 0;
 
-    const interval = 25;
-    const totalDuration = 900;
+    const interval = 20;
+    const totalDuration = 450;
     const increment = (interval / totalDuration) * 100;
+
+    const lbl1 = document.getElementById('stamp-label-1');
+    const lbl2 = document.getElementById('stamp-label-2');
+    if (lbl1 && lbl2) {
+      lbl1.textContent = 'HOLD...';
+      lbl2.textContent = 'SEALING';
+    }
 
     this.holdTimer = setInterval(() => {
       this.holdProgress = Math.min(100, this.holdProgress + increment);
@@ -173,6 +181,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
       if (this.holdProgress >= 100) {
         clearInterval(this.holdTimer);
+        this.holdTimer = null;
         this.completeRelease();
       }
     }, interval);
@@ -180,10 +189,20 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
   private cancelHoldToRelease() {
     if (this.holdProgress < 100) {
-      clearInterval(this.holdTimer);
+      if (this.holdTimer) {
+        clearInterval(this.holdTimer);
+        this.holdTimer = null;
+      }
       this.holdProgress = 0;
       this.isReleasing = false;
       this.updateHoldUI();
+
+      const lbl1 = document.getElementById('stamp-label-1');
+      const lbl2 = document.getElementById('stamp-label-2');
+      if (lbl1 && lbl2) {
+        lbl1.textContent = 'PRESS';
+        lbl2.textContent = '& HOLD';
+      }
     }
   }
 
@@ -318,34 +337,11 @@ Notice: Insurance claim pending authorization with BCBS.`;
   }
 
   private bindEvents() {
-    document.addEventListener('mousedown', e => {
-      const target = (e.target as HTMLElement)?.closest('#btn-hold-release');
-      if (target) {
-        this.startHoldToRelease();
-      }
+    window.addEventListener('pointerup', () => {
+      if (this.isReleasing) this.cancelHoldToRelease();
     });
-
-    document.addEventListener('mouseup', () => {
-      if (this.isReleasing) {
-        this.cancelHoldToRelease();
-      }
-    });
-
-    document.addEventListener('keydown', e => {
-      if (e.target === document.getElementById('btn-hold-release')) {
-        if ((e.key === 'Enter' || e.key === ' ') && !this.isReleasing) {
-          e.preventDefault();
-          this.startHoldToRelease();
-        }
-      }
-    });
-
-    document.addEventListener('keyup', e => {
-      if (e.target === document.getElementById('btn-hold-release')) {
-        if ((e.key === 'Enter' || e.key === ' ') && this.isReleasing) {
-          this.cancelHoldToRelease();
-        }
-      }
+    window.addEventListener('mouseup', () => {
+      if (this.isReleasing) this.cancelHoldToRelease();
     });
   }
 
@@ -549,24 +545,29 @@ Notice: Insurance claim pending authorization with BCBS.`;
               </div>
             </div>
 
-            <!-- Hold To Release Wax Stamp Button -->
             <div class="my-6 flex flex-col items-center">
               <div class="relative w-24 h-24 flex items-center justify-center">
-                <svg class="w-24 h-24 absolute transform -rotate-90">
+                <!-- SVG Progress Ring (pointer-events-none so it never intercepts clicks) -->
+                <svg class="pointer-events-none w-24 h-24 absolute transform -rotate-90 z-0">
                   <circle cx="48" cy="48" r="30" stroke="#374151" stroke-width="6" fill="transparent" />
                   <circle id="hold-progress-ring" cx="48" cy="48" r="30" stroke="#B3261E" stroke-width="6" fill="transparent"
                     stroke-dasharray="188" stroke-dashoffset="188" stroke-linecap="round" class="transition-all duration-75" />
                 </svg>
 
-                <button id="btn-hold-release" tabindex="0" class="stamp-button w-16 h-16 rounded-full flex flex-col items-center justify-center text-black font-black uppercase text-[10px] cursor-pointer outline-none select-none">
-                  <span>PRESS</span>
-                  <span>& HOLD</span>
+                <button id="btn-hold-release" tabindex="0" class="stamp-button z-10 w-16 h-16 rounded-full flex flex-col items-center justify-center text-black font-black uppercase text-[10px] cursor-pointer outline-none select-none active:scale-95 transition-transform shadow-lg">
+                  <span id="stamp-label-1">PRESS</span>
+                  <span id="stamp-label-2">& HOLD</span>
                 </button>
               </div>
 
               <span class="text-[10px] text-gray-400 font-mono mt-2 text-center leading-tight">
-                Hold 0.9s to Authorize<br/>(or Focus + Enter)
+                Hold 0.5s to Authorize<br/>(or Focus + Enter)
               </span>
+
+              <!-- One-Click Instant Release Button -->
+              <button id="btn-instant-release" class="mt-2.5 px-3 py-1 bg-amber-400/20 hover:bg-amber-400/30 text-amber-300 border border-amber-500/50 rounded font-mono text-[10px] font-bold transition flex items-center space-x-1 cursor-pointer">
+                <span>⚡ Click to Release Instantly</span>
+              </button>
             </div>
 
             <div class="text-[9px] text-gray-500 font-mono">
@@ -820,6 +821,47 @@ Notice: Insurance claim pending authorization with BCBS.`;
       downloadAnchor.click();
       downloadAnchor.remove();
     });
+
+    // Hold to Release Stamp button handlers
+    const holdBtn = document.getElementById('btn-hold-release');
+    if (holdBtn) {
+      holdBtn.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        this.startHoldToRelease();
+      });
+      holdBtn.addEventListener('pointerup', () => {
+        this.cancelHoldToRelease();
+      });
+      holdBtn.addEventListener('pointerleave', () => {
+        this.cancelHoldToRelease();
+      });
+      holdBtn.addEventListener('touchstart', e => {
+        e.preventDefault();
+        this.startHoldToRelease();
+      }, { passive: false });
+      holdBtn.addEventListener('touchend', () => {
+        this.cancelHoldToRelease();
+      });
+      holdBtn.addEventListener('keydown', e => {
+        if ((e.key === 'Enter' || e.key === ' ') && !this.isReleasing) {
+          e.preventDefault();
+          this.startHoldToRelease();
+        }
+      });
+      holdBtn.addEventListener('keyup', e => {
+        if ((e.key === 'Enter' || e.key === ' ') && this.isReleasing) {
+          this.cancelHoldToRelease();
+        }
+      });
+    }
+
+    // Instant Release Fallback button
+    const instantBtn = document.getElementById('btn-instant-release');
+    if (instantBtn) {
+      instantBtn.addEventListener('click', () => {
+        this.completeRelease();
+      });
+    }
   }
 }
 
