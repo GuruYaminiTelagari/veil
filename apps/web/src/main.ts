@@ -638,7 +638,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
             <div class="pt-3 border-t border-gray-400 mt-3 flex items-center justify-between text-xs font-mono text-gray-700">
               <span>Desk Lamp: <b class="text-amber-800">${isOffline ? 'ACTIVE (Quarantined)' : 'NORMAL'}</b></span>
-              <span>Raw PII: <b class="text-emerald-800">100% LOCAL (0% Cloud)</b></span>
+              <span>Local Vault: <b class="text-amber-900 font-bold">${this.vault.size()} Secrets Protected</b></span>
             </div>
           </section>
 
@@ -647,7 +647,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
             <div class="w-full space-y-4">
               <div class="pb-2 border-b border-gray-700 w-full">
                 <div class="text-[11px] font-bold tracking-widest text-amber-400 uppercase font-mono">CUSTOMS GATE</div>
-                <div class="text-[9px] text-gray-500 font-sans">Zero Leakage Boundary</div>
+                <div class="text-[9px] text-gray-400 font-sans">Nothing leaves without your approval</div>
               </div>
 
               <div>
@@ -655,7 +655,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 ${renderBrainMeterSVG(this.currentBrainMeter)}
               </div>
 
-              <!-- GATE AUDIT PANEL WITH HONEST TRANSPARENT STATUS -->
+              <!-- GATE AUDIT PANEL WITH HONEST TRANSPARENT STATUS & CONTEXT -->
               <div class="bg-[#181E29] p-3 rounded border border-gray-800 text-left text-xs font-mono space-y-2 w-full">
                 <div class="flex items-center justify-between pb-1 border-b border-gray-700">
                   <span class="text-[10px] text-gray-400 font-bold uppercase">Gate Audit:</span>
@@ -682,23 +682,26 @@ Notice: Insurance claim pending authorization with BCBS.`;
                   <span>Protected Vault:</span><b class="text-amber-400">${this.vault.size()} Secrets</b>
                 </div>
 
-                <!-- INDEPENDENT AUDIT REVIEW ITEMS -->
+                <!-- INDEPENDENT AUDIT REVIEW ITEMS WITH CONTEXT HIGHLIGHTS -->
                 ${(!gatePassed && this.currentAudit?.itemsNeedingReview?.length > 0) ? `
                   <div class="pt-2 border-t border-gray-700/80 space-y-1.5">
                     <div class="text-[9px] uppercase tracking-wider text-amber-400 font-bold">Unshielded Items Flagged:</div>
-                    <div class="max-h-28 overflow-y-auto space-y-1">
+                    <div class="max-h-36 overflow-y-auto space-y-1.5">
                       ${this.currentAudit.itemsNeedingReview.map(item => `
-                        <div class="flex items-center justify-between p-1 bg-[#10141D] border border-amber-800/60 rounded text-[10px]">
-                          <div class="truncate max-w-[85px] text-gray-200 font-mono" title="${item.token}">
-                            <span class="text-amber-400 font-bold">[${item.type}]</span> ${item.token}
+                        <div class="p-1.5 bg-[#10141D] border border-amber-800/80 rounded space-y-1 shadow">
+                          <div class="flex items-center justify-between">
+                            <span class="text-amber-400 font-bold text-[9px] uppercase">[${item.type}]</span>
+                            <div class="flex items-center space-x-1 shrink-0">
+                              <button class="btn-shield-item px-2 py-0.5 bg-[#B3261E] hover:bg-red-700 text-white rounded font-bold transition cursor-pointer text-[9px]" data-token="${item.token}" data-type="${item.type}" title="Shield into Vault">
+                                🛡️ Shield
+                              </button>
+                              <button class="btn-allow-item px-2 py-0.5 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded transition cursor-pointer text-[9px]" data-token="${item.token}" title="Allow sending">
+                                ✓ Allow
+                              </button>
+                            </div>
                           </div>
-                          <div class="flex items-center space-x-1 shrink-0">
-                            <button class="btn-shield-item px-1.5 py-0.5 bg-[#B3261E] hover:bg-red-700 text-white rounded font-bold transition cursor-pointer" data-token="${item.token}" data-type="${item.type}" title="Shield into Vault">
-                              Shield
-                            </button>
-                            <button class="btn-allow-item px-1.5 py-0.5 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded transition cursor-pointer" data-token="${item.token}" title="Allow sending">
-                              Allow
-                            </button>
+                          <div class="text-[10px] text-gray-300 font-mono truncate" title="${item.contextSnippet || item.token}">
+                            ${(item.contextSnippet || item.token).replace(`[${item.token}]`, `<span class="bg-amber-400 text-black px-1 rounded font-bold">${item.token}</span>`)}
                           </div>
                         </div>
                       `).join('')}
@@ -756,7 +759,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 <div class="flex justify-between items-center text-[11px] font-mono text-gray-400 mb-1">
                   <span>WHAT LEAVES THE DEVICE (Sanitized Document Only):</span>
                   ${gatePassed ? `
-                    <span class="text-emerald-400 font-bold">✓ 0 Raw PII Bytes (Gate Cleared)</span>
+                    <span class="text-emerald-400 font-bold">✓ Gate Cleared: ${this.vault.size()} Secrets Shielded (0 Leaks)</span>
                   ` : `
                     <span class="text-amber-400 font-bold">⚠️ ${unreviewedCount} item(s) need review</span>
                   `}
@@ -766,19 +769,53 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 </div>
               </div>
 
-              <!-- UNSEALED REASONING SYNTHESIS -->
+              <!-- UNSEALED REASONING SYNTHESIS / SIDE-BY-SIDE EGRESS TRANSFORMATION DIFF -->
               <div>
                 <div class="flex justify-between items-center text-[11px] font-mono text-amber-300 mb-1">
                   <span>UNSEALED FINAL SYNTHESIS (Real Values Restored Locally):</span>
                   <span class="text-gray-400 text-[10px]">Wax Seals Cracked On-Device</span>
                 </div>
-                <div id="oracle-streaming-content" class="w-full bg-[#0D1117] text-white font-mono text-xs p-4 rounded border border-gray-700 min-h-[170px] whitespace-pre-wrap leading-relaxed select-text">
+                <div id="oracle-streaming-content" class="w-full bg-[#0D1117] text-white font-mono text-xs p-3.5 rounded border border-gray-700 min-h-[170px] whitespace-pre-wrap leading-relaxed select-text">
                   ${this.unsealedResponse || this.cloudResponse || `
-                    <div class="text-center py-10 space-y-2 text-gray-400 font-mono text-xs">
-                      ${ICONS.lock}
-                      <div class="text-gray-300 font-bold tracking-wide mt-1">Awaiting Customs Gate Clearance</div>
-                      <div class="text-gray-500 text-[11px] max-w-xs mx-auto">
-                        Sanitized payload cannot leave device until stamped at the Customs Gate.
+                    <div class="p-3 bg-[#121620] border border-gray-700/80 rounded-lg space-y-2.5 font-sans">
+                      <div class="flex items-center justify-between border-b border-gray-700/60 pb-1.5">
+                        <div class="flex items-center space-x-1.5 text-gray-200 font-bold text-xs">
+                          ${ICONS.lock}
+                          <span>Egress Transformation Preview</span>
+                        </div>
+                        <span class="text-[10px] text-amber-400 font-mono">Awaiting Customs Stamp</span>
+                      </div>
+
+                      <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+                        <div class="bg-[#181E29] p-2 rounded border border-gray-800 space-y-1">
+                          <div class="text-rose-400 font-bold uppercase tracking-wider text-[9px] border-b border-gray-800 pb-0.5">
+                            🔒 Device Keeps (Raw Secrets)
+                          </div>
+                          <div class="text-gray-300 space-y-0.5 text-[10px]">
+                            <div class="truncate">• Eleanor Vance</div>
+                            <div class="truncate">• 04/18/1982 (DOB)</div>
+                            <div class="truncate">• 9482-10492-X (MRN)</div>
+                            <div class="truncate">• Dr. Robert Sterling</div>
+                            <div class="truncate">• BCBS-NY-90238102</div>
+                          </div>
+                        </div>
+
+                        <div class="bg-[#181E29] p-2 rounded border border-gray-800 space-y-1">
+                          <div class="text-emerald-400 font-bold uppercase tracking-wider text-[9px] border-b border-gray-800 pb-0.5">
+                            ☁️ Cloud Receives (Codenames)
+                          </div>
+                          <div class="text-gray-300 space-y-0.5 text-[10px]">
+                            <div class="truncate">➔ PERSON_A</div>
+                            <div class="truncate">➔ DATE_1</div>
+                            <div class="truncate">➔ ID_1</div>
+                            <div class="truncate">➔ PERSON_B</div>
+                            <div class="truncate">➔ ID_2</div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="text-[10px] text-gray-400 italic text-center pt-0.5">
+                        Press and hold the Golden Wax Stamp at the Customs Gate to authorize egress.
                       </div>
                     </div>
                   `}

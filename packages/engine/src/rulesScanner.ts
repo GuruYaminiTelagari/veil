@@ -142,13 +142,15 @@ export function scanWithRules(text: string): SensitiveSpan[] {
 
   // 8. Health, Insurance, Order, and Account Reference Identifiers
   // Matches: MRN: 9482-10492-X, ORDER ID: ORD-2026-88192, INSURANCE ID: BCBS-NY-90238102, Rx#1234
-  const structuredIdRegex = /\b(?:MRN|Medical Record No|Patient ID|Rx#?|Prescription ID|ORDER ID|ORDER|INSURANCE ID|INSURANCE|POLICY|CLAIM|ACCOUNT|ACCT|REF|WIRE)[:\s#]+([A-Z0-9-]+)\b/gi;
+  const structuredIdRegex = /\b(?:MRN|Medical Record No|Patient ID|Rx#?|Prescription ID|ORDER(?:\s+ID|\s+NO)?|INSURANCE(?:\s+ID)?|POLICY(?:\s+NO)?|CLAIM(?:\s+NO)?|ACCOUNT(?:\s+NO)?|ACCT|REF(?:\s+NO)?|WIRE)\s*[:#]\s*([A-Z0-9-]{3,})\b/gi;
   while ((match = structuredIdRegex.exec(text)) !== null) {
     const fullMatch = match[0];
     const valueOnly = match[1];
-    // Add the specific ID token as an identifier
-    const valueIndex = match.index + fullMatch.indexOf(valueOnly);
-    addSpan(valueIndex, valueIndex + valueOnly.length, valueOnly, 'ID', 0.99);
+    // Guard against label fragment false positives (e.g. "ID")
+    if (valueOnly && valueOnly.toUpperCase() !== 'ID' && valueOnly.length >= 3) {
+      const valueIndex = match.index + fullMatch.indexOf(valueOnly);
+      addSpan(valueIndex, valueIndex + valueOnly.length, valueOnly, 'ID', 0.99);
+    }
   }
 
   // Also match standalone hyphenated tracking/insurance tokens (e.g. BCBS-NY-90238102, ORD-2026-88192, 9482-10492-X)

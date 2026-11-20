@@ -65,6 +65,7 @@ export interface AuditFlaggedItem {
   token: string;
   type: EntityType;
   reason: string;
+  contextSnippet: string;
   isCritical: boolean;
   approved?: boolean;
 }

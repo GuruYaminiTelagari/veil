@@ -3,13 +3,29 @@ import { LocalVault } from './vault.ts';
 import { scanWithRules, NON_ENTITY_VOCABULARY } from './rulesScanner.ts';
 
 /**
+ * Extracts a compact, human-readable context snippet around a flagged token.
+ * Example: "...DOB: [04/18/1982] GENDER..."
+ */
+function extractContextSnippet(text: string, token: string): string {
+  const idx = text.indexOf(token);
+  if (idx === -1) return token;
+  const start = Math.max(0, idx - 18);
+  const end = Math.min(text.length, idx + token.length + 18);
+  const prefix = start > 0 ? '...' : '';
+  const suffix = end < text.length ? '...' : '';
+  const before = text.slice(start, idx).replace(/[\r\n\t]+/g, ' ');
+  const after = text.slice(idx + token.length, end).replace(/[\r\n\t]+/g, ' ');
+  return `${prefix}${before.trimStart()}[${token}]${after.trimEnd()}${suffix}`;
+}
+
+/**
  * Independent Leak Audit.
  * Scans the outbound sanitized text and prompt before it can leave the device.
  * 
  * Defense-in-depth:
  * 1. Vault Secrets Check: Ensures none of the secret strings from the vault exist unmasked.
  * 2. Secondary Rules Scan: Runs rulesScanner over outbound payload to detect unmasked PII.
- * 3. Flagged Items Needing Review: Catches date-of-birth, ID-like tokens, and facilities,
+ * 3. Flagged Items Needing Review: Catches dates, structured IDs, and facilities with context snippets,
  *    blocking release until the user explicitly shields or approves them.
  */
 export function auditOutboundPayload(
@@ -48,11 +64,13 @@ export function auditOutboundPayload(
       details.push(`Critical: High-risk ${span.type} detected unmasked ("${span.text}")`);
     } else if (['ID', 'DATE', 'ORG', 'PERSON'].includes(span.type)) {
       // Review items: IDs, dates, organizations, names that survived masking
-      if (!NON_ENTITY_VOCABULARY.has(span.text) && !reviewMap.has(span.text)) {
+      // Guard against standalone label words like "ID"
+      if (span.text.toUpperCase() !== 'ID' && span.text.length >= 3 && !NON_ENTITY_VOCABULARY.has(span.text) && !reviewMap.has(span.text)) {
         reviewMap.set(span.text, {
           token: span.text,
           type: span.type,
           reason: `Unmasked ${span.type} (${span.text}) detected in outbound payload`,
+          contextSnippet: extractContextSnippet(combinedPayload, span.text),
           isCritical: false,
           approved: false
         });
@@ -66,11 +84,12 @@ export function auditOutboundPayload(
   let match: RegExpExecArray | null;
   while ((match = idRegex.exec(sanitizedText)) !== null) {
     const token = match[0];
-    if (!approvedTokens.has(token) && !reviewMap.has(token) && !leaksFound.includes(token)) {
+    if (token.toUpperCase() !== 'ID' && !approvedTokens.has(token) && !reviewMap.has(token) && !leaksFound.includes(token)) {
       reviewMap.set(token, {
         token,
         type: 'ID',
         reason: `Structured identifier token (${token}) needs review`,
+        contextSnippet: extractContextSnippet(sanitizedText, token),
         isCritical: false,
         approved: false
       });
@@ -85,6 +104,7 @@ export function auditOutboundPayload(
         token,
         type: 'DATE',
         reason: `Date token (${token}) needs review before release`,
+        contextSnippet: extractContextSnippet(sanitizedText, token),
         isCritical: false,
         approved: false
       });

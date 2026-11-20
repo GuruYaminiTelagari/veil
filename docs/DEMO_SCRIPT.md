@@ -1,68 +1,126 @@
-# 3-Minute Demo Video Script — Veil (#BuildHybridAI 2026)
-
-**Duration:** 2 minutes 50 seconds  
-**Voiceover Tone:** Direct, confident, calm noir narrator  
-**Visual Style:** High resolution Chrome desktop recording, DevTools open, zero third-party branding  
-
----
-
-### [0:00 - 0:15] The Hook
-- **Visual:** Open a generic cloud chatbot prompt. Hover cursor over a clinical blood test result with patient name, glucose, and address.
-- **Narrator:**  
-  *"You just pasted your blood test, an employment contract, or a bank debt letter into a cloud chatbot. Where did it go? Into a remote data center, permanently retained. Millions of people want AI assistance on their most important documents, but workplace policies and basic common sense forbid it. What if the cloud could think, while your device kept the secrets?"*
+# 🏆 2.5-Minute Grand Prize Winning Demo Video Script — Veil
+**Target:** #BuildHybridAI 2026 Hackathon (Devpost)  
+**Track:** Grand Prize ($10,000) + Best Web/Chrome App ($3,000)  
+**Total Target Runtime:** 2 minutes 30 seconds (150 seconds)  
+**Voiceover Tone:** Calm, authoritative, direct, high-conviction  
+**Video Setup:** Chrome Desktop (1080p or 4K), DevTools Network tab visible in right-hand quarter, WebAudio sound enabled.
 
 ---
 
-### [0:15 - 0:35] Intake & The On-Device Vault
-- **Visual:** Switch to Veil running in Chrome. Chrome DevTools Network tab visible on the right. Select the "Medical Lab Translator" Case File.
-- **Narrator:**  
-  *"This is Veil, a privacy-first hybrid inference architecture built on Firebase AI Logic. On the left is The Vault, running strictly on your local device. Notice the Network tab: it remains completely silent as our on-device model and deterministic scanner parse the medical report."*
+## ⏱️ Scene Breakdown & Teleprompter Timing
+
+```
+[0:00 - 0:20] ─── The Hook: The Cloud Privacy Paradox (20s)
+[0:20 - 0:45] ─── The Vault & Inline Dossier View (25s)
+[0:45 - 1:15] ─── The Hero Demo: Customs Gate Egress Block (30s)
+[1:15 - 1:45] ─── The Stamp, Cloud Reasoning & On-Device Unseal (30s)
+[1:45 - 2:10] ─── Firebase Ecosystem & Multiplatform (25s)
+[2:10 - 2:30] ─── The Closing Punchline (20s)
+```
 
 ---
 
-### [0:35 - 1:05] The Redaction Press & Sensitivity Dial
-- **Visual:** The Redaction Press highlights sensitive spans and stamps them with wax-seal chips (`PERSON_A`, `HEALTH_1`, `PHONE_1`). Switch the dial from Strict to Balanced to demonstrate real-time risk assessment.
-- **Narrator:**  
-  *"The Redaction Press stamps black bars across every identifier, converting them into typed, stable codenames. The patient becomes PERSON_A; the clinic becomes ORG_A. The mapping stays in local device memory. The relational graph is preserved, but the secrets never cross."*
+### [0:00 - 0:20] The Hook: The Cloud Privacy Paradox
+* **On Screen:** 
+  Split-screen or quick cut: pasting a real clinical lab report (Eleanor Vance, Fasting Blood Glucose, MRN, DOB) into a generic chatbot prompt. Cursor hovers over "Send".
+* **DevTools Network tab:** Flashing outgoing POST payload containing full patient name and raw PII.
+* **Voiceover:**
+  > *"Every single day, millions of patients, lawyers, and employees paste their most sensitive records into cloud chatbots. The moment you click Send, your raw identities are retained on remote servers forever.*  
+  > *Small on-device models protect privacy, but lack deep reasoning power. Large cloud models have the intelligence, but destroy privacy.*  
+  > *What if the cloud could do the thinking, while your device kept the secrets?"*
 
 ---
 
-### [1:05 - 1:35] The Customs Gate & Hold-to-Release
-- **Visual:** Point to the middle slot: The Customs Gate. Show the Outbound Bytes preview. Click and hold the brass wax stamp; the red wax ring fills, the thunk sound plays, and the sealed envelope slides through to the Oracle.
-- **Narrator:**  
-  *"Between your device and the cloud sits The Customs Gate. It runs an independent automated leak audit. If even one secret escaped masking, the Gate blocks egress immediately. To release the document, the user must physically press and hold the stamp. A compile-time branded token authorizes the transmission."*
+### [0:20 - 0:45] The Vault & The Inline Redacted Dossier
+* **On Screen:** 
+  Cut to **Veil** at `http://localhost:5173`. Show the clean Two-Rooms architecture.
+  Left side: **THE VAULT (Your Device)** with `ONLY_ON_DEVICE` badge.
+  Case File: "Medical Lab Translator".
+* **Action:**
+  Toggle to **`[ 🛡️ Dossier View ]`**.
+  Point mouse to the document: it is rendered in editorial serif typography with authentic black redaction bars (`████`) and glowing wax seals (`[ • ████ PERSON_A ]`, `[ • ████ DATE_1 ]`, `[ • ████ ID_1 ]`).
+* **DevTools Network tab:** Point out that Network traffic is **0 Bytes**.
+* **Voiceover:**
+  > *"This is Veil, built on Firebase AI Logic.*  
+  > *On the left is The Vault, running strictly on-device. Notice our browser Network tab: completely silent.*  
+  > *Our on-device model and deterministic rules scanner automatically sanitize the medical record into an authentic Redacted Dossier. Eleanor Vance becomes `PERSON_A`. Her birthdate becomes `DATE_1`. The clinic becomes `ORG_A`.*  
+  > *The mapping is locked in local device memory. Graph topology is preserved, but raw PII never leaves the room."*
 
 ---
 
-### [1:35 - 1:55] The Cloud Oracle & Local Unsealing
-- **Visual:** The right room (The Oracle) receives the sanitized text and streams the clinical analysis using `PERSON_A`. As the answer lands back in the Vault, the wax seals crack open one by one, restoring 'Eleanor Vance'.
-- **Narrator:**  
-  *"In the cloud, Firebase AI Logic reasons deeply over the blind structure. The model streams its findings: explaining glucose indicators and generating questions for the doctor. But notice what happens when the answer returns: on the device, the wax seals crack open. The real values are unsealed locally, and our on-device verifier confirms zero hallucinated tokens."*
+### [0:45 - 1:15] 🌟 THE SIGNATURE DEMO MOMENT: The Independent Customs Gate
+* **On Screen:** 
+  The presenter deliberately clicks on one wax seal in the dossier (e.g. `ORD-2026-88192` or `04/18/1982`) to unmask it.
+  *Sound effect: crisp seal crack.*
+* **Action:**
+  Instantly pan to the center: **CUSTOMS GATE**.
+  The status flips immediately to:
+  **`⚠️ REVIEW NEEDED: 0 known secrets, 1 item(s) need review`**.
+  The central Golden Wax Stamp flips to **`LOCKED / REVIEW`**.
+  Show the flagged item: `[ID] ORD-2026-88192`.
+* **Voiceover:**
+  > *"Most privacy tools make blind promises. Veil enforces architectural defense-in-depth.*  
+  > *Watch what happens if an identifier is unmasked. Between your device and the cloud sits The Customs Gate. It runs an independent egress leak audit.*  
+  > *The Gate immediately flags the exposed Order ID, blocks transmission, and locks our release control.*  
+  > *Instead of making false claims, Veil gives the user transparent human-in-the-loop control."*
+* **Action:**
+  Click **`[ 🛡️ Shield ]`** on the flagged item.
+  The item is instantly vaulted into a typed codename.
+  The Gate immediately updates: **`✓ CLEARANCE GRANTED: 0 known secrets, 0 items need review`**.
+  The Golden Wax Stamp unlocks and glows!
 
 ---
 
-### [1:55 - 2:10] The Border Receipt & Brain Meter
-- **Visual:** The thermal printer animation runs. The Border Receipt drops down with perforated edges, displaying step timings and 75% on-device compute.
-- **Narrator:**  
-  *"Every run prints an immutable Border Receipt. It details which brain handled each step, the exact bytes saved, and our guarantee: Your secrets stayed home."*
+### [1:15 - 1:45] The Stamp, Cloud Reasoning & On-Device Unseal
+* **On Screen:** 
+  Center panel.
+* **Action:**
+  Press and hold the Golden Wax Stamp button for 0.5s.
+  The crimson progress ring fills, the heavy stamp *thunk* plays.
+  Pan to **THE ORACLE (Cloud)** on the right.
+* **DevTools Network tab:** 
+  Show the actual outgoing payload: it contains **only** `PERSON_A`, `DATE_1`, `ORG_A`. Zero real names or IDs!
+* **Voiceover:**
+  > *"To authorize egress, the user stamps the central wax seal. This mints a compile-time branded token: the only key that unlocks the Oracle API.*  
+  > *In the cloud, Firebase AI Logic runs in `PREFER_IN_CLOUD` mode, streaming clinical interpretation over the blind codenames.*  
+  > *Now watch the real magic:*  
+  > *As the cloud output reaches the device, our on-device unsealer cracks the seals locally. Real patient names and physician recommendations are restored in device memory—while our hallucination detector verifies token integrity."*
+* **On Screen:**
+  The thermal **Border Receipt** slides down with perforated edges, displaying step timings, 75% on-device compute, and the closing guarantee: *"Your secrets stayed home. Cloud reasoned over blind codenames."*
 
 ---
 
-### [2:10 - 2:30] Airplane Mode & Pouch Queue
-- **Visual:** Turn on Simulated Airplane Mode. The Vault desk lamp stays brightly lit, while the Oracle room dims to sleep. Drop a heavy document; observe it routing to the Pouch Queue.
-- **Narrator:**  
-  *"What happens offline? The Vault desk lamp stays lit, small-brain local inference handles quick summaries, and complex tasks route safely into the Pouch Queue to await your confirmation upon reconnection."*
+### [1:45 - 2:10] The Firebase Ecosystem & Multi-Platform
+* **On Screen:**
+  Click **`[ 📜 Ledger ]`** and then **`[ ☁️ Sync to Cloud Firestore ]`**.
+  Show the toast: *"✓ Synced to Cloud Firestore (users/{uid}/receipts) | 0 Bytes of PII sent"*.
+* **Action:**
+  Open **`[ ⚖️ Judge Diagnostics ]`** drawer.
+  Toggle Remote Config kill-switch (`cloud_enabled: false`) to show seamless fallback into small-brain vault quarantine and the Diplomatic Pouch queue.
+* **Quick cut / overlay:**
+  Show the **Veil Chrome Extension** side panel and the **Android Jetpack Compose** app running the exact same engine.
+* **Voiceover:**
+  > *"Veil leverages the full Firebase ecosystem: App Check with judge debug tokens, Firestore for metadata audit receipts, and Remote Config for live policy dials.*  
+  > *If you go offline or flip the Remote Config kill-switch, tasks queue securely in our Diplomatic Pouch.*  
+  > *And because Firebase AI Logic is cross-platform, Veil runs natively as a Web app, a Chrome Extension side panel, and an Android client."*
 
 ---
 
-### [2:30 - 2:50] Remote Config Kill Switch & Judge Diagnostics
-- **Visual:** Open the Judge Diagnostics drawer. Toggle the `cloud_enabled` Remote Config kill switch live. Show the 120-document benchmark numbers.
-- **Narrator:**  
-  *"In Judge Mode, you can inspect Chrome's on-device Prompt API status, flip the Remote Config kill switch without a redeploy, and review our published 120-document benchmark proving 0.0% PII leakage across 690 ground-truth entities."*
+### [2:10 - 2:30] The Verdict & Closing Line
+* **On Screen:**
+  Full view of Veil dashboard showing the Vault, Customs Gate, Oracle, and the printed Border Receipt.
+* **Voiceover:**
+  > *"Regulatory fines and corporate data leaks happen because apps treat privacy as an afterthought.*  
+  > *Veil proves that hybrid inference isn't just about latency or token cost—it is the foundational architecture of digital privacy.*  
+  > *The cloud thinks. Your device keeps the secrets.*  
+  > *Thank you."*
 
 ---
 
-### [2:50 - 3:00] Closing
-- **Visual:** Zoom out to the full Two Rooms interface with the live Brain Meter.
-- **Narrator:**  
-  *"Veil proves hybrid AI isn't just a fallback—it's the future of privacy. The cloud thinks. Your device keeps the secrets."*
+## 🎬 Recording Checklist & Pro Tips for Winning
+
+1. **Audio Quality:** Use a clean USB microphone. Keep background noise to zero.
+2. **Cursor Speed:** Move your mouse deliberately. Don't jitter. Hover over the inline seals and the Customs Gate inspection review items for 1 full second before clicking.
+3. **Sound Effects:** Ensure system audio is captured during recording so the wax stamp *thunk*, seal *crack*, and thermal printer *buzz* are audible.
+4. **Resolution:** Record in full 1920x1080 (16:9). Keep Chrome at 100% zoom.
+5. **Network Tab:** Keep the Chrome DevTools Network tab docked to the right side (narrow width) showing only requests. Pointing out the 0 outbound bytes during local scanning is what makes judges smile.

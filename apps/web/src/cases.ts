@@ -38,7 +38,7 @@ CLINICAL IMPRESSION:
 Laboratory indicators show impaired fasting glycemic control and elevated LDL fractions.
 Recommended consultation with primary physician Dr. Robert Sterling regarding dietary
 adjustments or potential initiation of metformin therapy.
-Direct laboratory inquiries: lab-results@metrohealth.example.com or call (555) 234-8900.`
+Direct laboratory inquiries: lab-results@metrohealth.example.com or secure portal.`
   },
   {
     id: 'contract',
