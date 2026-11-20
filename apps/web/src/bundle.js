@@ -1679,8 +1679,8 @@ Notice: Insurance claim pending authorization with BCBS.`;
               </span>
 
               <!-- One-Click Instant Release Button -->
-              <button id="btn-instant-release" class="mt-2.5 px-3 py-1 bg-amber-400/20 hover:bg-amber-400/30 text-amber-300 border border-amber-500/50 rounded font-mono text-[10px] font-bold transition flex items-center space-x-1 cursor-pointer">
-                <span>⚡ Click to Release Instantly</span>
+              <button id="btn-instant-release" class="mt-3 w-full py-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-black uppercase tracking-wider rounded font-mono text-xs transition flex items-center justify-center space-x-1 cursor-pointer shadow-lg">
+                <span>⚡ RELEASE TO ORACLE NOW</span>
               </button>
             </div>
 
@@ -1716,7 +1716,14 @@ Notice: Insurance claim pending authorization with BCBS.`;
                     <span class="text-gray-400 text-[10px]">Wax Seals Cracked On-Device</span>
                   </div>
                   <div id="oracle-streaming-content" class="w-full bg-[#0D1117] text-white font-mono text-xs p-4 rounded border border-gray-700 min-h-[160px] whitespace-pre-wrap leading-relaxed">
-                    ${this.unsealedResponse || this.cloudResponse || '<span class="text-gray-500 italic">Press & Hold the Stamp at Customs Gate to release payload to the Oracle...</span>'}
+                    ${this.unsealedResponse || this.cloudResponse || `
+                      <div class="text-center py-6 space-y-3">
+                        <div class="text-gray-400 italic text-xs">Awaiting clearance from Customs Gate...</div>
+                        <button id="btn-oracle-direct-release" class="px-4 py-2.5 bg-[#C9A227] hover:bg-amber-400 text-black font-mono font-black text-xs uppercase tracking-wider rounded shadow-xl cursor-pointer inline-flex items-center space-x-2 transition transform hover:scale-105">
+                          <span>⚡ Release Document to Oracle Now ➔</span>
+                        </button>
+                      </div>
+                    `}
                   </div>
                 </div>
               </div>
@@ -1936,6 +1943,14 @@ Notice: Insurance claim pending authorization with BCBS.`;
     const instantBtn = document.getElementById('btn-instant-release');
     if (instantBtn) {
       instantBtn.addEventListener('click', () => {
+        this.completeRelease();
+      });
+    }
+
+    // Direct Oracle button inside right room
+    const oracleDirectBtn = document.getElementById('btn-oracle-direct-release');
+    if (oracleDirectBtn) {
+      oracleDirectBtn.addEventListener('click', () => {
         this.completeRelease();
       });
     }
