@@ -7,3 +7,4 @@ export * from './unsealer.ts';
 export * from './policy.ts';
 export * from './receipt.ts';
 export * from './brain.ts';
+export * from './firebaseClient.ts';

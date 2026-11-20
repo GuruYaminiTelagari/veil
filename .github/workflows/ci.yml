@@ -1,0 +1,27 @@
+name: Veil CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    name: Property Tests & Leak Benchmark
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run 6 Property-Based Privacy Verifications
+        run: node --test --experimental-strip-types packages/engine/test/property_runner.ts
+
+      - name: Run 120-Document Leak Benchmark
+        run: node --experimental-strip-types packages/engine/bench/runBench.ts

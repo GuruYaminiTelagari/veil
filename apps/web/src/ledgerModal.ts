@@ -97,7 +97,12 @@ export function renderLedgerModal(receipts: BorderReceipt[]): string {
 
         <!-- Footer -->
         <div class="flex justify-between items-center pt-3 border-t border-gray-800 text-xs font-mono">
-          <span class="text-gray-500">Firestore Metadata Ledger Invariant: Whitelisted schema only.</span>
+          <div class="flex items-center space-x-3">
+            <button id="btn-sync-firestore" class="px-3 py-1 bg-sky-950/80 hover:bg-sky-900 border border-sky-500/60 rounded text-sky-300 font-bold transition flex items-center space-x-1 cursor-pointer">
+              <span>☁️ Sync to Cloud Firestore</span>
+            </button>
+            <span id="firestore-sync-status" class="text-gray-400 text-[11px]">Firestore Invariant: Whitelisted schema only.</span>
+          </div>
           <button id="btn-clear-ledger" class="text-rose-400 hover:underline text-[11px]">Clear Local History</button>
         </div>
       </div>
