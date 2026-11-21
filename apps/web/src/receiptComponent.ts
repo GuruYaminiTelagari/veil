@@ -3,6 +3,9 @@ import type { BorderReceipt } from '../../packages/engine/src/types.ts';
 export function renderReceiptHTML(receipt: BorderReceipt): string {
   const dateStr = new Date(receipt.ts).toISOString().replace('T', ' ').substring(0, 19);
 
+  const deviceSteps = receipt.steps.filter(s => s.brain === 'DEVICE').length;
+  const totalSteps = receipt.steps.length;
+
   const stepsRows = receipt.steps
     .map(
       s => `
@@ -13,8 +16,8 @@ export function renderReceiptHTML(receipt: BorderReceipt): string {
         }">${s.brain}</span>
         <span class="truncate max-w-[130px]">${s.name}</span>
       </div>
-      <div class="text-right">
-        <span>${s.ms}ms</span>
+      <div class="text-right font-mono">
+        <span>${s.ms < 1 ? '<1ms' : `${s.ms}ms`}</span>
       </div>
     </div>
   `
@@ -37,7 +40,7 @@ export function renderReceiptHTML(receipt: BorderReceipt): string {
       <!-- Brain Split Badge -->
       <div class="my-3 py-2 px-3 bg-[#EAE4D9] rounded flex justify-between items-center text-xs font-bold">
         <span>COMPUTE SPLIT:</span>
-        <span class="text-[#B3261E] font-black">${receipt.onDevicePercentage}% ON-DEVICE</span>
+        <span class="text-[#B3261E] font-black">${receipt.onDevicePercentage}% ON-DEVICE (${deviceSteps} of ${totalSteps} steps)</span>
       </div>
 
       <!-- Steps Ledger -->
@@ -49,24 +52,20 @@ export function renderReceiptHTML(receipt: BorderReceipt): string {
       <!-- Summary Metrics -->
       <div class="py-2 mt-2 border-t border-black space-y-1 text-xs">
         <div class="flex justify-between">
-          <span class="text-gray-600">Masked Vault Entities:</span>
-          <span class="font-bold">${receipt.maskedCount} items</span>
+          <span class="text-gray-600">Protected in Vault:</span>
+          <span class="font-bold text-emerald-700">${receipt.maskedCount} secrets</span>
         </div>
         <div class="flex justify-between">
-          <span class="text-gray-600">Outbound Chars Sent:</span>
+          <span class="text-gray-600">Outbound Payload:</span>
           <span class="font-bold">${receipt.charsSent} B</span>
         </div>
         <div class="flex justify-between">
-          <span class="text-gray-600">Private Chars Kept:</span>
-          <span class="font-bold text-emerald-700">${receipt.charsKeptPrivate} B</span>
-        </div>
-        <div class="flex justify-between">
           <span class="text-gray-600">Customs Route:</span>
-          <span class="font-bold">${receipt.route}</span>
+          <span class="font-bold">${receipt.route === 'MAP_REDUCE' ? 'Map-Reduce' : 'Hybrid'}</span>
         </div>
         <div class="flex justify-between">
           <span class="text-gray-600">Gate Audit Outcome:</span>
-          <span class="font-bold text-[#B3261E]">${receipt.outcome}</span>
+          <span class="font-bold ${receipt.outcome === 'SUCCESS' ? 'text-emerald-700' : 'text-[#B3261E]'}">${receipt.outcome}</span>
         </div>
       </div>
 
@@ -75,8 +74,8 @@ export function renderReceiptHTML(receipt: BorderReceipt): string {
         <div class="font-serif italic text-sm text-[#14110F] font-bold">
           "${receipt.closingLine}"
         </div>
-        <div class="text-[9px] text-gray-500 mt-2">
-          Verified with Firebase AI Logic hybrid boundary check.
+        <div class="text-[9px] text-gray-500 mt-2 font-mono">
+          Routed through Firebase AI Logic.
         </div>
       </div>
 

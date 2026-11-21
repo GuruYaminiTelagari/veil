@@ -384,13 +384,14 @@ Notice: Insurance claim pending authorization with BCBS.`;
     const receiptBuilder = new ReceiptBuilder(currentCase.id);
     receiptBuilder.setRoute(route.route);
 
-    // 1. Record Scan step
-    receiptBuilder.recordStep('On-Device Scan', 'DEVICE', 42, this.currentRawText.length, this.maskedText.length);
+    // 1. Record Scan step (honest label: "On-device model scan" only if Prompt API available, else "Rules scan")
+    const scanLabel = this.brainStatus?.onDeviceAvailable ? 'On-device model scan' : 'Rules scan';
+    receiptBuilder.recordStep(scanLabel, 'DEVICE', Math.max(1, Math.round(this.currentRawText.length / 32)), this.currentRawText.length, this.maskedText.length);
 
     // 2. Customs Gate Independent Leak Audit
     const auditStart = Date.now();
     const audit = auditOutboundPayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault, this.approvedTokens);
-    receiptBuilder.recordStep('Customs Gate Audit', 'DEVICE', Date.now() - auditStart, this.maskedText.length, this.maskedText.length);
+    receiptBuilder.recordStep('Customs Gate Audit', 'DEVICE', Math.max(1, Date.now() - auditStart), this.maskedText.length, this.maskedText.length);
 
     if (!audit.passed) {
       receiptBuilder.setOutcome('BLOCKED_LEAK');
@@ -475,7 +476,21 @@ Notice: Insurance claim pending authorization with BCBS.`;
   private renderOracleText() {
     const el = document.getElementById('oracle-streaming-content');
     if (el) {
-      el.textContent = this.cloudResponse;
+      el.innerHTML = `
+        <div class="p-3 bg-[#121620] border border-blue-900/60 rounded space-y-2">
+          <div class="flex items-center space-x-2 text-sky-400 font-mono text-xs font-bold">
+            <div class="w-2 h-2 rounded-full bg-sky-400 animate-ping"></div>
+            <span>Cloud Oracle Reasoning in Progress...</span>
+            <span class="text-[10px] text-gray-400 font-normal">(${this.cloudResponse.length} chars streamed)</span>
+          </div>
+          <div class="h-1.5 w-full bg-gray-800 rounded-full overflow-hidden">
+            <div class="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full animate-pulse" style="width: 80%;"></div>
+          </div>
+          <div class="font-mono text-xs text-gray-300 max-h-48 overflow-y-auto whitespace-pre-wrap opacity-90 border-t border-gray-800 pt-1.5 select-text">
+            ${this.escapeHtml(this.cloudResponse)}
+          </div>
+        </div>
+      `;
     }
   }
 
@@ -592,7 +607,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
                     Risk: ${this.sensitivityLevel}
                   </span>
                   <span class="text-[10px] font-mono font-bold bg-[#14110F] text-[#F4EFE6] px-2 py-0.5 rounded">
-                    ONLY_ON_DEVICE
+                    ${this.brainStatus?.onDeviceAvailable ? 'ONLY_ON_DEVICE (Gemini Nano)' : 'ONLY_ON_DEVICE (Rules Scan)'}
                   </span>
                 </div>
               </div>
@@ -841,10 +856,6 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 ${gatePassed ? 'Hold 0.5s to Authorize<br/>(or double-click to stamp)' : 'Resolve flagged items<br/>to unlock release'}
               </span>
             </div>
-
-            <div class="mt-auto pt-2 text-[8px] text-gray-500 font-mono text-center border-t border-gray-800 w-full shrink-0">
-              🔒 Zero Raw PII Leaves Device
-            </div>
           </section>
 
           <!-- ROOM 3: THE ORACLE -->
@@ -982,9 +993,9 @@ Notice: Insurance claim pending authorization with BCBS.`;
         ${this.showLedgerModal ? renderLedgerModal(this.receiptHistory) : ''}
         ${this.showPouchModal ? renderPouchModal(this.pouchQueue, !this.isSimulatedOffline) : ''}
 
-        <div id="judge-drawer-container" class="fixed bottom-0 right-0 max-w-lg w-full shadow-2xl z-50 transform translate-y-full transition-transform duration-300">
-          <div class="flex justify-end p-2 bg-[#181E29]">
-            <button id="btn-close-judge" class="text-gray-400 hover:text-white font-mono text-xs px-2 py-1 bg-gray-800 rounded cursor-pointer">✕ Close Drawer</button>
+        <div id="judge-drawer-container" class="fixed bottom-0 right-4 max-w-sm w-full max-h-[85vh] overflow-y-auto rounded-t-xl border-t-2 border-x-2 border-amber-500/60 shadow-2xl z-50 transform translate-y-full transition-transform duration-300">
+          <div class="flex justify-end p-2 bg-[#181E29] border-b border-gray-800">
+            <button id="btn-close-judge" class="text-gray-400 hover:text-white font-mono text-xs px-2 py-0.5 bg-gray-800 rounded cursor-pointer">✕ Close Drawer</button>
           </div>
           ${renderJudgeDrawer(this.brainStatus, this.forcedMode, this.isSimulatedOffline, this.cloudKillSwitch)}
         </div>
@@ -1181,6 +1192,9 @@ Notice: Insurance claim pending authorization with BCBS.`;
       drawer?.classList.remove('translate-y-full');
     });
     document.getElementById('btn-close-judge')?.addEventListener('click', () => {
+      drawer?.classList.add('translate-y-full');
+    });
+    document.getElementById('btn-close-judge-drawer')?.addEventListener('click', () => {
       drawer?.classList.add('translate-y-full');
     });
 

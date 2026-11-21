@@ -351,25 +351,25 @@ Summary of sanitized structure:
             test: 'Fasting Blood Glucose',
             value: '138 mg/dL',
             range: '70 - 99 mg/dL',
-            explanation: 'Elevated fasting blood glucose above the 99 mg/dL reference threshold. Suggests impaired glycemic regulation requiring consultation with PERSON_B.'
+            explanation: 'Fasting blood glucose at 138 mg/dL is above the reference range, discuss with your clinician (PERSON_B).'
           },
           {
             test: 'Hemoglobin A1c',
             value: '6.8 %',
             range: '< 5.7 %',
-            explanation: 'Elevated 3-month average glucose fraction in the pre-diabetes to early diabetes diagnostic range. Lifestyle and glycemic management should be evaluated.'
+            explanation: 'Hemoglobin A1c fraction at 6.8% is above the reference range, discuss with your clinician (PERSON_B).'
           },
           {
             test: 'LDL Cholesterol',
             value: '142 mg/dL',
             range: '< 100 mg/dL',
-            explanation: 'High low-density lipoprotein fraction exceeding standard cardiovascular risk targets. Discuss dietary lipid management.'
+            explanation: 'LDL cholesterol concentration at 142 mg/dL is above the reference range, discuss with your clinician.'
           },
           {
             test: 'Triglycerides',
             value: '175 mg/dL',
             range: '< 150 mg/dL',
-            explanation: 'Borderline elevated serum triglyceride concentration. Exercise and dietary interventions are common first-line measures.'
+            explanation: 'Triglycerides level at 175 mg/dL is above the reference range, discuss with your clinician.'
           }
         ],
         normal: [
@@ -382,11 +382,11 @@ Summary of sanitized structure:
           'HDL Cholesterol: 52 mg/dL (Cardioprotective lipid fraction)'
         ],
         questionsForDoctor: [
-          'Should PERSON_A repeat a fasting metabolic panel in 90 days to track glycemic progression?',
-          'Does PERSON_B recommend initiation of metformin or targeted nutrition adjustments for glucose control?',
-          'Are personalized exercise or dietary protocols advised to lower LDL cholesterol below 100 mg/dL?'
+          'Should I repeat a fasting metabolic panel in 90 days to track glycemic progression with PERSON_B?',
+          'What dietary or lifestyle adjustments does PERSON_B recommend given values above the reference range, discuss with your clinician?',
+          'Are personalized exercise or nutritional protocols advised by PERSON_B to lower my LDL cholesterol below 100 mg/dL?'
         ],
-        safetyNote: 'This laboratory summary is provided for educational and communication purposes only and does NOT constitute a clinical medical diagnosis. All treatment and prescription decisions must be discussed directly with attending provider PERSON_B at ORG_A.'
+        safetyNote: 'This laboratory summary is provided for educational and communication purposes only and does NOT constitute a clinical medical diagnosis. All findings are above the reference range, discuss with your clinician. Treatment and prescription decisions must be discussed directly with attending provider PERSON_B at ORG_A.'
       };
 
       return JSON.stringify(structuredResult, null, 2);

@@ -134,8 +134,8 @@ export function scanWithRules(text: string): SensitiveSpan[] {
     addSpan(match.index, match.index + match[0].length, match[0], 'AMOUNT', 0.95);
   }
 
-  // 7. Dates (including DOB, collection dates, and ISO dates)
-  const dateRegex = /\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}(?:st|nd|rd|th)?,? \d{4})\b/gi;
+  // 7. Dates (Standard formats: ISO, slash/dash/dot numeric, month-first, and hyphenated)
+  const dateRegex = /\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ \t]+\d{1,2}(?:st|nd|rd|th)?,?[ \t]+\d{4}|\d{1,2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*-\d{2,4})\b/gi;
   while ((match = dateRegex.exec(text)) !== null) {
     addSpan(match.index, match.index + match[0].length, match[0], 'DATE', 0.92);
   }

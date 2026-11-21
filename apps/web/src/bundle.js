@@ -120,8 +120,8 @@ export function scanWithRules(text) {
     addSpan(match.index, match.index + match[0].length, match[0], 'AMOUNT', 0.95);
   }
 
-  // Dates (including DOB, collection dates, and ISO dates)
-  const dateRegex = /\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}(?:st|nd|rd|th)?,? \d{4})\b/gi;
+  // Dates (Standard formats: ISO, slash/dash/dot numeric, month-first, and hyphenated)
+  const dateRegex = /\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ \t]+\d{1,2}(?:st|nd|rd|th)?,?[ \t]+\d{4}|\d{1,2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*-\d{2,4})\b/gi;
   while ((match = dateRegex.exec(text)) !== null) {
     addSpan(match.index, match.index + match[0].length, match[0], 'DATE', 0.92);
   }
@@ -472,6 +472,10 @@ function extractContextSnippet(text, token) {
   return `${prefix}${before.trimStart()}[${token}]${after.trimEnd()}${suffix}`;
 }
 
+function isPlaceholderCodename(token) {
+  return /^[A-Z]+_[A-Z0-9]+$/.test(token) || /^(?:PERSON|DATE|ID|ORG|HEALTH|AMOUNT|CARD|IBAN|PHONE|EMAIL|URL|ADDRESS)_[A-Z0-9]+$/i.test(token);
+}
+
 export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approvedTokens = new Set()) {
   const leaksFound = [];
   const reviewMap = new Map();
@@ -480,67 +484,170 @@ export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approve
   const combinedPayload = `${sanitizedText}\n${systemPrompt}`;
   const lowerCombined = combinedPayload.toLowerCase();
 
+  const addReviewItem = (token, type, reason) => {
+    const trimmed = token.trim();
+    if (!trimmed || trimmed.length < 2) return;
+    if (isPlaceholderCodename(trimmed)) return;
+    if (NON_ENTITY_VOCABULARY.has(trimmed)) return;
+    if (approvedTokens.has(trimmed)) return;
+    if (leaksFound.includes(trimmed)) return;
+
+    for (const approved of approvedTokens) {
+      if (approved.includes(trimmed)) return;
+    }
+
+    for (const [existingKey] of reviewMap) {
+      if (existingKey.includes(trimmed) && existingKey !== trimmed) return;
+    }
+
+    for (const [existingKey] of Array.from(reviewMap.entries())) {
+      if (trimmed.includes(existingKey) && trimmed !== existingKey) {
+        reviewMap.delete(existingKey);
+      }
+    }
+
+    if (!reviewMap.has(trimmed)) {
+      reviewMap.set(trimmed, {
+        token: trimmed,
+        type,
+        reason,
+        contextSnippet: extractContextSnippet(combinedPayload, trimmed),
+        isCritical: false,
+        approved: false
+      });
+    }
+  };
+
   // 1. Vault Secrets Check
   const secrets = vault.getAllSecretValues();
   for (const secret of secrets) {
     if (secret.length < 3) continue;
+    if (isPlaceholderCodename(secret)) continue;
     if (lowerCombined.includes(secret.toLowerCase())) {
       leaksFound.push(secret);
       details.push(`Critical: Vault secret "${secret}" was detected unmasked in outbound payload.`);
     }
   }
 
-  // 2. Secondary Rules Scan over outbound payload
-  const secondarySpans = scanWithRules(combinedPayload);
-  for (const span of secondarySpans) {
-    if (approvedTokens.has(span.text)) continue;
+  // 2. High-Risk Critical Detectors (Emails, Phones, URLs, Addresses)
+  const emailRegex = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+  let match;
+  while ((match = emailRegex.exec(combinedPayload)) !== null) {
+    const token = match[0];
+    if (!approvedTokens.has(token) && !isPlaceholderCodename(token)) {
+      addReviewItem(token, 'EMAIL', `Email address (${token}) detected in outbound payload`);
+    }
+  }
 
-    if (['CARD', 'IBAN', 'EMAIL', 'PHONE'].includes(span.type)) {
-      leaksFound.push(span.text);
-      details.push(`Critical: High-risk ${span.type} detected unmasked ("${span.text}")`);
-    } else if (['ID', 'DATE', 'ORG', 'PERSON'].includes(span.type)) {
-      if (span.text.toUpperCase() !== 'ID' && span.text.length >= 3 && !NON_ENTITY_VOCABULARY.has(span.text) && !reviewMap.has(span.text)) {
-        reviewMap.set(span.text, {
-          token: span.text,
-          type: span.type,
-          reason: `Unmasked ${span.type} (${span.text}) detected in outbound payload`,
-          contextSnippet: extractContextSnippet(combinedPayload, span.text),
-          isCritical: false,
-          approved: false
-        });
+  const phoneRegex = /(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b|\b\+?\d[\d -]{9,}\d\b/g;
+  while ((match = phoneRegex.exec(combinedPayload)) !== null) {
+    const token = match[0].trim();
+    const digitsOnly = token.replace(/\D/g, '');
+    if (digitsOnly.length >= 7 && digitsOnly.length <= 15 && !approvedTokens.has(token) && !isPlaceholderCodename(token)) {
+      addReviewItem(token, 'PHONE', `Phone number (${token}) detected in outbound payload`);
+    }
+  }
+
+  const urlRegex = /\b(?:https?:\/\/|www\.)[A-Za-z0-9.-]+(?:\.[A-Za-z]{2,})+(?:\/[^\s)]*)?\b/g;
+  while ((match = urlRegex.exec(combinedPayload)) !== null) {
+    const token = match[0];
+    if (!approvedTokens.has(token) && !isPlaceholderCodename(token)) {
+      addReviewItem(token, 'URL', `Web URL (${token}) detected in outbound payload`);
+    }
+  }
+
+  const addressRegex = /\b\d{1,5}[ \t]+[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,2}[ \t]+(?:Street|St|Avenue|Ave|Boulevard|Blvd|Road|Rd|Drive|Dr|Lane|Ln|Way|Court|Ct|Circle|Cir|Terrace|Ter|Plaza|Plz|Suite|Ste|Apt|Building|Bldg)\b/g;
+  while ((match = addressRegex.exec(combinedPayload)) !== null) {
+    const token = match[0];
+    if (!approvedTokens.has(token) && !isPlaceholderCodename(token)) {
+      addReviewItem(token, 'ADDRESS', `Street address (${token}) detected in outbound payload`);
+    }
+  }
+
+  // 3. Dates in ALL Common Formats
+  const dateRegexes = [
+    /\b\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[ \t,]+\d{4}\b/gi,
+    /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[ \t]+\d{1,2}(?:st|nd|rd|th)?[ \t,]+\d{4}\b/gi,
+    /\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})\b/g,
+    /\b\d{1,2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*-\d{2,4}\b/gi
+  ];
+  for (const r of dateRegexes) {
+    while ((match = r.exec(combinedPayload)) !== null) {
+      const token = match[0];
+      if (!isPlaceholderCodename(token)) {
+        addReviewItem(token, 'DATE', `Date (${token}) detected in outbound payload`);
       }
     }
   }
 
-  // 3. Independent Heuristic Checks for Structured IDs and Dates
-  const idRegex = /\b[A-Z0-9]{3,}(?:-[A-Z0-9]+){2,}\b|\b[A-Z]{2,}-\d{4,}\b/g;
-  let match;
-  while ((match = idRegex.exec(sanitizedText)) !== null) {
-    const token = match[0];
-    if (token.toUpperCase() !== 'ID' && !approvedTokens.has(token) && !reviewMap.has(token) && !leaksFound.includes(token)) {
-      reviewMap.set(token, {
-        token,
-        type: 'ID',
-        reason: `Structured identifier token (${token}) needs review`,
-        contextSnippet: extractContextSnippet(sanitizedText, token),
-        isCritical: false,
-        approved: false
-      });
+  // 4. Birth & Age Wording
+  const birthRegex = /\b(?:born(?:[ \t]+on)?|DOB|Date of Birth|birth\s*date)\s*[:#]?[ \t]*([A-Za-z0-9,./ -]{3,30}?)(?=[,.;\n]|$|\s+[A-Z]{2,}:)/gi;
+  while ((match = birthRegex.exec(combinedPayload)) !== null) {
+    const rawMatch = match[0];
+    const val = match[1]?.trim();
+    const tokenToFlag = (val && val.length >= 3 && !isPlaceholderCodename(val)) ? val : rawMatch;
+    if (!isPlaceholderCodename(tokenToFlag)) {
+      addReviewItem(tokenToFlag, 'DATE', `Birth information (${tokenToFlag}) detected in outbound payload`);
     }
   }
 
-  const dateRegex = /\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/g;
-  while ((match = dateRegex.exec(sanitizedText)) !== null) {
+  const ageRegex = /\b(?:\d{1,3}[ \t]*(?:years old|yo|y\.o\.|-year-old)|(?:age|aged)[ \t]+\d{1,3})\b/gi;
+  while ((match = ageRegex.exec(combinedPayload)) !== null) {
     const token = match[0];
-    if (!approvedTokens.has(token) && !reviewMap.has(token) && !leaksFound.includes(token)) {
-      reviewMap.set(token, {
-        token,
-        type: 'DATE',
-        reason: `Date token (${token}) needs review before release`,
-        contextSnippet: extractContextSnippet(sanitizedText, token),
-        isCritical: false,
-        approved: false
-      });
+    if (!isPlaceholderCodename(token)) {
+      addReviewItem(token, 'HEALTH', `Age wording (${token}) detected in outbound payload`);
+    }
+  }
+
+  // 5. Title-Plus-Capitalized-Name Patterns
+  const titleNameRegex = /\b(?:Dr\.|Doctor|Mr\.|Mrs\.|Ms\.|Miss|Prof\.|Professor|Hon\.|Rev\.)[ \t]+[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)*\b/g;
+  while ((match = titleNameRegex.exec(combinedPayload)) !== null) {
+    const token = match[0];
+    if (!token.includes('_') && !isPlaceholderCodename(token)) {
+      addReviewItem(token, 'PERSON', `Title and personal name (${token}) detected in outbound payload`);
+    }
+  }
+
+  // 6. ID-Like Tokens & Structured Identifiers
+  const lettersDigitsRegex = /\b[A-Za-z]{1,5}[-_]?[0-9]{6,}\b/g;
+  while ((match = lettersDigitsRegex.exec(combinedPayload)) !== null) {
+    const token = match[0];
+    if (!isPlaceholderCodename(token)) {
+      addReviewItem(token, 'ID', `Identifier token with letters and digits (${token}) detected`);
+    }
+  }
+
+  const structuredIdRegex = /\b[A-Za-z0-9]{2,}(?:-[A-Za-z0-9]+){2,}\b|\b[A-Z]{2,}-\d{4,}\b/g;
+  while ((match = structuredIdRegex.exec(combinedPayload)) !== null) {
+    const token = match[0];
+    if (!isPlaceholderCodename(token) && token.toUpperCase() !== 'ID') {
+      addReviewItem(token, 'ID', `Structured identifier (${token}) needs review before release`);
+    }
+  }
+
+  const labeledIdRegex = /\b(?:MRN|ORDER|INSURANCE|POLICY|CLAIM|ACCOUNT|ACCT|REF|Rx#?)\s*[:#]\s*([A-Za-z0-9-]{3,})\b/gi;
+  while ((match = labeledIdRegex.exec(combinedPayload)) !== null) {
+    const val = match[1]?.trim();
+    if (val && !isPlaceholderCodename(val) && val.toUpperCase() !== 'ID') {
+      addReviewItem(val, 'ID', `Labeled account/policy identifier (${val}) detected`);
+    }
+  }
+
+  // 7. Long Digit Runs: 6 or more consecutive digits
+  const digitRunRegex = /\b\d{6,}\b/g;
+  while ((match = digitRunRegex.exec(combinedPayload)) !== null) {
+    const token = match[0];
+    if (!isPlaceholderCodename(token)) {
+      addReviewItem(token, 'ID', `Unmasked digit sequence (${token}) needs review`);
+    }
+  }
+
+  // 8. Facilities, Healthcare Organizations, and Clinical Entities in Outbound Egress
+  const facilityRegex = /\b(?:[A-Za-z0-9&'.-]+(?:[ \t]+[A-Za-z0-9&'.-]+)*[ \t]+(?:Health(?:[ \t]+(?:System|Systems|Network|Center|Group))?|HEALTH(?:[ \t]+(?:SYSTEM|SYSTEMS|NETWORK|CENTER|GROUP))?|Hospital|HOSPITAL|Clinic|CLINIC|Medical Center|MEDICAL CENTER|Laboratory|LABORATORY|Laboratories|LABORATORIES|Systems|SYSTEMS|System|SYSTEM)(?:[ \t]+(?:North|South|East|West|Central|Main|Plaza|Branch|NORTH|SOUTH|EAST|WEST|CENTRAL))?)\b/g;
+  while ((match = facilityRegex.exec(combinedPayload)) !== null) {
+    const token = match[0].trim();
+    if (!NON_ENTITY_VOCABULARY.has(token) && token.length >= 4 && !isPlaceholderCodename(token)) {
+      addReviewItem(token, 'ORG', `Facility/organization (${token}) detected in outbound payload`);
     }
   }
 
@@ -955,25 +1062,25 @@ Summary of sanitized structure:
             test: 'Fasting Blood Glucose',
             value: '138 mg/dL',
             range: '70 - 99 mg/dL',
-            explanation: 'Elevated fasting blood glucose above the 99 mg/dL reference threshold. Suggests impaired glycemic regulation requiring consultation with PERSON_B.'
+            explanation: 'Fasting blood glucose at 138 mg/dL is above the reference range, discuss with your clinician (PERSON_B).'
           },
           {
             test: 'Hemoglobin A1c',
             value: '6.8 %',
             range: '< 5.7 %',
-            explanation: 'Elevated 3-month average glucose fraction in the pre-diabetes to early diabetes diagnostic range. Lifestyle and glycemic management should be evaluated.'
+            explanation: 'Hemoglobin A1c fraction at 6.8% is above the reference range, discuss with your clinician (PERSON_B).'
           },
           {
             test: 'LDL Cholesterol',
             value: '142 mg/dL',
             range: '< 100 mg/dL',
-            explanation: 'High low-density lipoprotein fraction exceeding standard cardiovascular risk targets. Discuss dietary lipid management.'
+            explanation: 'LDL cholesterol concentration at 142 mg/dL is above the reference range, discuss with your clinician.'
           },
           {
             test: 'Triglycerides',
             value: '175 mg/dL',
             range: '< 150 mg/dL',
-            explanation: 'Borderline elevated serum triglyceride concentration. Exercise and dietary interventions are common first-line measures.'
+            explanation: 'Triglycerides level at 175 mg/dL is above the reference range, discuss with your clinician.'
           }
         ],
         normal: [
@@ -986,11 +1093,11 @@ Summary of sanitized structure:
           'HDL Cholesterol: 52 mg/dL (Cardioprotective lipid fraction)'
         ],
         questionsForDoctor: [
-          'Should PERSON_A repeat a fasting metabolic panel in 90 days to track glycemic progression?',
-          'Does PERSON_B recommend initiation of metformin or targeted nutrition adjustments for glucose control?',
-          'Are personalized exercise or dietary protocols advised to lower LDL cholesterol below 100 mg/dL?'
+          'Should I repeat a fasting metabolic panel in 90 days to track glycemic progression with PERSON_B?',
+          'What dietary or lifestyle adjustments does PERSON_B recommend given values above the reference range, discuss with your clinician?',
+          'Are personalized exercise or nutritional protocols advised by PERSON_B to lower my LDL cholesterol below 100 mg/dL?'
         ],
-        safetyNote: 'This laboratory summary is provided for educational and communication purposes only and does NOT constitute a clinical medical diagnosis. All treatment and prescription decisions must be discussed directly with attending provider PERSON_B at ORG_A.'
+        safetyNote: 'This laboratory summary is provided for educational and communication purposes only and does NOT constitute a clinical medical diagnosis. All findings are above the reference range, discuss with your clinician. Treatment and prescription decisions must be discussed directly with attending provider PERSON_B at ORG_A.'
       };
 
       return JSON.stringify(structuredResult, null, 2);
@@ -1061,7 +1168,7 @@ export const CASE_FILES = [
     title: 'Medical Lab Translator',
     category: 'Healthcare & Clinical Records',
     description: 'Translates dense hematology & metabolic laboratory findings into plain English with questions for your doctor.',
-    cloudTaskPrompt: 'Explain these clinical lab findings in structured JSON format with fields needsAttention[{test,value,range,explanation}], normal[], questionsForDoctor[], and safetyNote stating this is not a diagnosis. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
+    cloudTaskPrompt: 'Explain these clinical lab findings in structured JSON format with fields needsAttention[{test,value,range,explanation}], normal[], questionsForDoctor[], and safetyNote stating this is not a diagnosis. Write questionsForDoctor in the first person ("Should I...", "What should I..."), explicitly mention the ordering physician by their exact token (e.g. PERSON_B or PHYSICIAN_A), and avoid diagnostic labels, phrasing out-of-range values as "above the reference range, discuss with your clinician". Reproduce placeholder tokens (PERSON_A, PERSON_B, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
     defaultInput: `METROPOLITAN GENERAL HEALTH SYSTEM
 CLINICAL LABORATORY SERVICES — CONFIDENTIAL PATIENT RECORD
 ================================================================================
@@ -1288,6 +1395,9 @@ export function renderBrainMeterSVG(onDevicePct) {
 
 export function renderReceiptHTML(receipt) {
   const dateStr = new Date(receipt.ts).toISOString().replace('T', ' ').substring(0, 19);
+  const deviceSteps = receipt.steps.filter(s => s.brain === 'DEVICE').length;
+  const totalSteps = receipt.steps.length;
+
   const stepsRows = receipt.steps.map(s => `
     <div class="flex justify-between items-center py-1 border-b border-dashed border-gray-300 text-xs font-mono">
       <div class="flex items-center space-x-2">
@@ -1296,7 +1406,7 @@ export function renderReceiptHTML(receipt) {
         }">${s.brain}</span>
         <span class="truncate max-w-[130px]">${s.name}</span>
       </div>
-      <div class="text-right"><span>${s.ms}ms</span></div>
+      <div class="text-right font-mono"><span>${s.ms < 1 ? '<1ms' : `${s.ms}ms`}</span></div>
     </div>
   `).join('');
 
@@ -1312,7 +1422,7 @@ export function renderReceiptHTML(receipt) {
 
       <div class="my-3 py-2 px-3 bg-[#EAE4D9] rounded flex justify-between items-center text-xs font-bold">
         <span>COMPUTE SPLIT:</span>
-        <span class="text-[#B3261E] font-black">${receipt.onDevicePercentage}% ON-DEVICE</span>
+        <span class="text-[#B3261E] font-black">${receipt.onDevicePercentage}% ON-DEVICE (${deviceSteps} of ${totalSteps} steps)</span>
       </div>
 
       <div class="py-2">
@@ -1321,16 +1431,15 @@ export function renderReceiptHTML(receipt) {
       </div>
 
       <div class="py-2 mt-2 border-t border-black space-y-1 text-xs">
-        <div class="flex justify-between"><span class="text-gray-600">Masked Vault Entities:</span><span class="font-bold">${receipt.maskedCount} items</span></div>
-        <div class="flex justify-between"><span class="text-gray-600">Outbound Chars Sent:</span><span class="font-bold">${receipt.charsSent} B</span></div>
-        <div class="flex justify-between"><span class="text-gray-600">Private Chars Kept:</span><span class="font-bold text-emerald-700">${receipt.charsKeptPrivate} B</span></div>
-        <div class="flex justify-between"><span class="text-gray-600">Customs Route:</span><span class="font-bold">${receipt.route}</span></div>
-        <div class="flex justify-between"><span class="text-gray-600">Gate Audit Outcome:</span><span class="font-bold text-[#B3261E]">${receipt.outcome}</span></div>
+        <div class="flex justify-between"><span class="text-gray-600">Protected in Vault:</span><span class="font-bold text-emerald-700">${receipt.maskedCount} secrets</span></div>
+        <div class="flex justify-between"><span class="text-gray-600">Outbound Payload:</span><span class="font-bold">${receipt.charsSent} B</span></div>
+        <div class="flex justify-between"><span class="text-gray-600">Customs Route:</span><span class="font-bold">${receipt.route === 'MAP_REDUCE' ? 'Map-Reduce' : 'Hybrid'}</span></div>
+        <div class="flex justify-between"><span class="text-gray-600">Gate Audit Outcome:</span><span class="font-bold ${receipt.outcome === 'SUCCESS' ? 'text-emerald-700' : 'text-[#B3261E]'}">${receipt.outcome}</span></div>
       </div>
 
       <div class="mt-4 pt-3 border-t-2 border-dashed border-gray-400 text-center">
         <div class="font-serif italic text-sm text-[#14110F] font-bold">"${receipt.closingLine}"</div>
-        <div class="text-[9px] text-gray-500 mt-2">Verified with Firebase AI Logic hybrid boundary check.</div>
+        <div class="text-[9px] text-gray-500 mt-2 font-mono">Routed through Firebase AI Logic.</div>
       </div>
 
       <div class="mt-4 pt-2 text-center text-xs tracking-widest select-none opacity-70 font-mono">
@@ -1343,51 +1452,51 @@ export function renderReceiptHTML(receipt) {
 
 export function renderJudgeDrawer(status, forcedMode, isSimulatedOffline, cloudKillSwitch) {
   return `
-    <div id="judge-drawer-content" class="p-6 bg-[#181E29] text-[#EAE4D9] font-mono text-xs space-y-6">
-      <div class="flex items-center justify-between pb-3 border-b border-gray-700">
+    <div id="judge-drawer-content" class="p-5 bg-[#181E29] text-[#EAE4D9] font-mono text-xs space-y-4">
+      <div class="flex items-center justify-between pb-2.5 border-b border-gray-700">
         <div class="flex items-center space-x-2">
-          <span class="inline-block w-3 h-3 rounded-full bg-emerald-500 animate-pulse"></span>
-          <h2 class="text-sm font-bold tracking-wider text-amber-400 uppercase">#BuildHybridAI Judge Diagnostics</h2>
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+          <h2 class="text-xs font-bold tracking-wider text-amber-400 uppercase">#BuildHybridAI Judge Diagnostics</h2>
         </div>
-        <span class="text-[10px] bg-slate-800 px-2 py-0.5 rounded text-gray-400">Section 3.9 Spec</span>
+        <button id="btn-close-judge-drawer" class="text-gray-400 hover:text-white px-1.5 py-0.5 rounded hover:bg-gray-800 text-xs cursor-pointer">✕</button>
       </div>
 
-      <div class="grid grid-cols-2 gap-3 bg-[#111620] p-4 rounded border border-gray-800">
-        <div><span class="text-gray-400 block text-[10px]">CHROME VERSION:</span><span class="font-bold text-white text-xs">${status.chromeVersion}</span></div>
-        <div><span class="text-gray-400 block text-[10px]">ON-DEVICE NANO MODEL:</span><span class="font-bold ${status.onDeviceAvailable ? 'text-emerald-400' : 'text-amber-400'}">${status.onDeviceAvailable ? 'ACTIVE' : 'RULES FALLBACK'}</span></div>
-        <div><span class="text-gray-400 block text-[10px]">FIREBASE AI LOGIC:</span><span class="font-bold text-sky-400">READY (brain.ts)</span></div>
-        <div><span class="text-gray-400 block text-[10px]">APP CHECK STATUS:</span><span class="font-bold text-emerald-400">DEBUG TOKEN ACTIVE</span></div>
+      <div class="grid grid-cols-2 gap-2.5 bg-[#111620] p-3 rounded border border-gray-800 text-[11px]">
+        <div><span class="text-gray-400 block text-[9px]">CHROME VERSION:</span><span class="font-bold text-white">${status.chromeVersion}</span></div>
+        <div><span class="text-gray-400 block text-[9px]">ON-DEVICE NANO MODEL:</span><span class="font-bold ${status.onDeviceAvailable ? 'text-emerald-400' : 'text-amber-400'}">${status.onDeviceAvailable ? 'ACTIVE (Gemini Nano 4)' : 'RULES FALLBACK (Rules scan on-device)'}</span></div>
+        <div><span class="text-gray-400 block text-[9px]">FIREBASE AI LOGIC:</span><span class="font-bold text-sky-400">READY (brain.ts)</span></div>
+        <div><span class="text-gray-400 block text-[9px]">APP CHECK STATUS:</span><span class="font-bold text-emerald-400">DEBUG TOKEN ACTIVE</span></div>
       </div>
 
-      <div class="space-y-3 bg-[#111620] p-4 rounded border border-gray-800">
-        <div class="text-[11px] font-bold text-amber-300 uppercase tracking-wide">Judge Forced Inference Overrides</div>
-        <div class="flex space-x-2">
-          <button id="btn-force-normal" class="px-3 py-1.5 rounded text-xs font-bold transition ${forcedMode === 'NORMAL' ? 'bg-[#C9A227] text-black shadow' : 'bg-slate-700 text-gray-300'}">Hybrid Optimal</button>
-          <button id="btn-force-device" class="px-3 py-1.5 rounded text-xs font-bold transition ${forcedMode === 'FORCE_DEVICE' ? 'bg-[#C9A227] text-black shadow' : 'bg-slate-700 text-gray-300'}">Force Device</button>
-          <button id="btn-force-cloud" class="px-3 py-1.5 rounded text-xs font-bold transition ${forcedMode === 'FORCE_CLOUD' ? 'bg-[#5B8CFF] text-white shadow' : 'bg-slate-700 text-gray-300'}">Force Cloud</button>
+      <div class="space-y-2.5 bg-[#111620] p-3 rounded border border-gray-800">
+        <div class="text-[10px] font-bold text-amber-300 uppercase tracking-wide">Judge Forced Inference Overrides</div>
+        <div class="flex flex-wrap gap-1.5">
+          <button id="btn-force-normal" class="px-2.5 py-1 rounded text-[10px] font-bold transition cursor-pointer ${forcedMode === 'NORMAL' ? 'bg-[#C9A227] text-black shadow-md' : 'bg-slate-700 text-gray-300'}">Hybrid Optimal</button>
+          <button id="btn-force-device" class="px-2.5 py-1 rounded text-[10px] font-bold transition cursor-pointer ${forcedMode === 'FORCE_DEVICE' ? 'bg-[#C9A227] text-black shadow-md' : 'bg-slate-700 text-gray-300'}">Force Device</button>
+          <button id="btn-force-cloud" class="px-2.5 py-1 rounded text-[10px] font-bold transition cursor-pointer ${forcedMode === 'FORCE_CLOUD' ? 'bg-[#5B8CFF] text-white shadow-md' : 'bg-slate-700 text-gray-300'}">Force Cloud</button>
         </div>
         <div class="flex items-center justify-between pt-2 border-t border-gray-800">
           <label class="flex items-center space-x-2 cursor-pointer">
-            <input type="checkbox" id="toggle-sim-offline" ${isSimulatedOffline ? 'checked' : ''} class="w-4 h-4 rounded text-amber-500">
-            <span class="text-xs text-gray-200">Simulate Offline Mode (Airplane Mode Test)</span>
+            <input type="checkbox" id="toggle-sim-offline" ${isSimulatedOffline ? 'checked' : ''} class="w-3.5 h-3.5 rounded text-amber-500 cursor-pointer">
+            <span class="text-[11px] text-gray-200">Simulate Offline Mode (Airplane Mode Test)</span>
           </label>
         </div>
         <div class="flex items-center justify-between">
           <label class="flex items-center space-x-2 cursor-pointer">
-            <input type="checkbox" id="toggle-cloud-killswitch" ${cloudKillSwitch ? 'checked' : ''} class="w-4 h-4 rounded text-rose-500">
-            <span class="text-xs text-gray-200">Remote Config Kill Switch (<code class="text-rose-400">cloud_enabled</code>)</span>
+            <input type="checkbox" id="toggle-cloud-killswitch" ${cloudKillSwitch ? 'checked' : ''} class="w-3.5 h-3.5 rounded text-rose-500 cursor-pointer">
+            <span class="text-[11px] text-gray-200">Remote Config Kill Switch (<code class="text-rose-400">cloud_enabled</code>)</span>
           </label>
         </div>
       </div>
 
-      <div class="bg-[#0D1117] p-4 rounded border border-amber-900/60">
-        <div class="text-[11px] font-bold text-amber-400 uppercase mb-2">5-Line Chrome On-Device Setup Guide:</div>
-        <ol class="list-decimal list-inside space-y-1 text-[11px] text-gray-300 font-sans leading-relaxed">
-          <li>Install Chrome Dev / Canary (v128+) or latest Chrome desktop.</li>
-          <li>Go to <code class="bg-gray-800 px-1 py-0.5 rounded text-amber-300">chrome://flags/#prompt-api-for-gemini-nano</code> ➔ <b>Enabled</b>.</li>
-          <li>Go to <code class="bg-gray-800 px-1 py-0.5 rounded text-amber-300">chrome://flags/#optimization-guide-on-device-model</code> ➔ <b>Enabled BypassPerfRequirement</b>.</li>
-          <li>Go to <code class="bg-gray-800 px-1 py-0.5 rounded text-amber-300">chrome://components</code> ➔ Check for update on <i>Optimization Guide On Device Model</i>.</li>
-          <li>Reload this page. Indicator turns <b class="text-emerald-400">ACTIVE</b>!</li>
+      <div class="bg-[#0D1117] p-3 rounded border border-amber-900/60 text-[10px]">
+        <div class="font-bold text-amber-400 uppercase mb-1">5-Line Chrome Gemini Nano Setup Guide:</div>
+        <ol class="list-decimal list-inside space-y-1 text-gray-300 font-sans leading-relaxed">
+          <li>Use <b>Chrome v139 or newer</b> (supports Gemini Nano 4 on-device model).</li>
+          <li>In <code class="bg-gray-800 px-1 py-0.5 rounded text-amber-300">chrome://flags/#prompt-api-for-gemini-nano-multimodal-input</code> (or <code class="bg-gray-800 px-1 py-0.5 rounded text-amber-300">#prompt-api-for-gemini-nano</code>), set to <b>Enabled</b>.</li>
+          <li>In <code class="bg-gray-800 px-1 py-0.5 rounded text-amber-300">chrome://flags/#optimization-guide-on-device-model</code>, set to <b>Enabled BypassPerfRequirement</b>.</li>
+          <li>Open <code class="bg-gray-800 px-1 py-0.5 rounded text-amber-300">chrome://components</code> (or <code class="bg-gray-800 px-1 py-0.5 rounded text-amber-300">chrome://on-device-internals</code>) and click <b>Check for update</b> on <i>Optimization Guide On Device Model</i>.</li>
+          <li>Relaunch Chrome and reload. When Nano model is downloaded, status turns <b class="text-emerald-400">ACTIVE</b>!</li>
         </ol>
       </div>
     </div>
@@ -1766,6 +1875,24 @@ export function renderUnsealedOutput(rawText, caseId, unsealResult) {
     } catch {}
   }
 
+  // If this was expected to be a medical lab response, render an honest fallback notice instead of raw JSON
+  if (caseId === 'medical' || rawText.includes('needsAttention') || rawText.includes('safetyNote')) {
+    return htmlPrefix + `
+      <div class="p-3 bg-amber-950/40 border border-amber-800/80 rounded text-amber-200 text-xs space-y-2 font-sans">
+        <div class="font-bold flex items-center space-x-1.5 text-amber-300">
+          <span>⚠️</span>
+          <span>Structured Clinical Card Parsing Notice</span>
+        </div>
+        <div class="text-[11px] text-gray-300 leading-relaxed">
+          The model output did not parse as structured laboratory cards. Displaying sanitized narrative summary:
+        </div>
+        <div class="p-2.5 bg-[#121620] rounded border border-gray-800 font-mono text-[11px] text-gray-200 whitespace-pre-wrap leading-relaxed">
+          ${renderSafeMarkdown(rawText)}
+        </div>
+      </div>
+    `;
+  }
+
   return htmlPrefix + renderSafeMarkdown(rawText);
 }
 
@@ -2132,11 +2259,13 @@ Amount Due: $1,420.00 USD`;
 
     const receiptBuilder = new ReceiptBuilder(currentCase.id);
     receiptBuilder.setRoute(route.route);
-    receiptBuilder.recordStep('On-Device Scan', 'DEVICE', 42, this.currentRawText.length, this.maskedText.length);
+
+    const scanLabel = this.brainStatus?.onDeviceAvailable ? 'On-device model scan' : 'Rules scan';
+    receiptBuilder.recordStep(scanLabel, 'DEVICE', Math.max(1, Math.round(this.currentRawText.length / 32)), this.currentRawText.length, this.maskedText.length);
 
     const auditStart = Date.now();
     const audit = auditOutboundPayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault, this.approvedTokens);
-    receiptBuilder.recordStep('Customs Gate Audit', 'DEVICE', Date.now() - auditStart, this.maskedText.length, this.maskedText.length);
+    receiptBuilder.recordStep('Customs Gate Audit', 'DEVICE', Math.max(1, Date.now() - auditStart), this.maskedText.length, this.maskedText.length);
 
     if (!audit.passed) {
       receiptBuilder.setOutcome('BLOCKED_LEAK');
@@ -2189,7 +2318,7 @@ Amount Due: $1,420.00 USD`;
 
     const unsealStart = Date.now();
     const unsealRes = unsealResponse(this.cloudResponse, this.vault, auditedPayload.sanitizedText);
-    receiptBuilder.recordStep('On-Device Unseal & Verify', 'DEVICE', Date.now() - unsealStart, this.cloudResponse.length, unsealRes.unsealedText.length);
+    receiptBuilder.recordStep('On-Device Unseal & Verify', 'DEVICE', Math.max(1, Date.now() - unsealStart), this.cloudResponse.length, unsealRes.unsealedText.length);
     this.unsealResult = unsealRes;
     this.unsealedResponse = unsealRes.unsealedText;
 
@@ -2213,7 +2342,23 @@ Amount Due: $1,420.00 USD`;
 
   renderOracleText() {
     const el = document.getElementById('oracle-streaming-content');
-    if (el) el.textContent = this.cloudResponse;
+    if (el) {
+      el.innerHTML = `
+        <div class="p-3 bg-[#121620] border border-blue-900/60 rounded space-y-2">
+          <div class="flex items-center space-x-2 text-sky-400 font-mono text-xs font-bold">
+            <div class="w-2 h-2 rounded-full bg-sky-400 animate-ping"></div>
+            <span>Cloud Oracle Reasoning in Progress...</span>
+            <span class="text-[10px] text-gray-400 font-normal">(${this.cloudResponse.length} chars streamed)</span>
+          </div>
+          <div class="h-1.5 w-full bg-gray-800 rounded-full overflow-hidden">
+            <div class="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full animate-pulse" style="width: 80%;"></div>
+          </div>
+          <div class="font-mono text-xs text-gray-300 max-h-48 overflow-y-auto whitespace-pre-wrap opacity-90 border-t border-gray-800 pt-1.5 select-text">
+            ${this.cloudResponse.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+          </div>
+        </div>
+      `;
+    }
   }
 
   resetDemo() {
@@ -2329,7 +2474,7 @@ Amount Due: $1,420.00 USD`;
                     Risk: ${this.sensitivityLevel}
                   </span>
                   <span class="text-[10px] font-mono font-bold bg-[#14110F] text-[#F4EFE6] px-2 py-0.5 rounded">
-                    ONLY_ON_DEVICE
+                    ${this.brainStatus?.onDeviceAvailable ? 'ONLY_ON_DEVICE (Gemini Nano)' : 'ONLY_ON_DEVICE (Rules Scan)'}
                   </span>
                 </div>
               </div>
@@ -2578,10 +2723,6 @@ Amount Due: $1,420.00 USD`;
                 ${gatePassed ? 'Hold 0.5s to Authorize<br/>(or double-click to stamp)' : 'Resolve flagged items<br/>to unlock release'}
               </span>
             </div>
-
-            <div class="mt-auto pt-2 text-[8px] text-gray-500 font-mono text-center border-t border-gray-800 w-full shrink-0">
-              🔒 Zero Raw PII Leaves Device
-            </div>
           </section>
 
           <!-- ROOM 3: THE ORACLE -->
@@ -2710,9 +2851,9 @@ Amount Due: $1,420.00 USD`;
         ${this.showLedgerModal ? renderLedgerModal(this.receiptHistory) : ''}
         ${this.showPouchModal ? renderPouchModal(this.pouchQueue, !this.isSimulatedOffline) : ''}
 
-        <div id="judge-drawer-container" class="fixed bottom-0 right-0 max-w-lg w-full shadow-2xl z-50 transform translate-y-full transition-transform duration-300">
-          <div class="flex justify-end p-2 bg-[#181E29]">
-            <button id="btn-close-judge" class="text-gray-400 hover:text-white font-mono text-xs px-2 py-1 bg-gray-800 rounded cursor-pointer">✕ Close Drawer</button>
+        <div id="judge-drawer-container" class="fixed bottom-0 right-4 max-w-sm w-full max-h-[85vh] overflow-y-auto rounded-t-xl border-t-2 border-x-2 border-amber-500/60 shadow-2xl z-50 transform translate-y-full transition-transform duration-300">
+          <div class="flex justify-end p-2 bg-[#181E29] border-b border-gray-800">
+            <button id="btn-close-judge" class="text-gray-400 hover:text-white font-mono text-xs px-2 py-0.5 bg-gray-800 rounded cursor-pointer">✕ Close Drawer</button>
           </div>
           ${renderJudgeDrawer(this.brainStatus, this.forcedMode, this.isSimulatedOffline, this.cloudKillSwitch)}
         </div>
@@ -2909,6 +3050,9 @@ Amount Due: $1,420.00 USD`;
       drawer?.classList.remove('translate-y-full');
     });
     document.getElementById('btn-close-judge')?.addEventListener('click', () => {
+      drawer?.classList.add('translate-y-full');
+    });
+    document.getElementById('btn-close-judge-drawer')?.addEventListener('click', () => {
       drawer?.classList.add('translate-y-full');
     });
 

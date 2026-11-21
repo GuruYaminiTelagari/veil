@@ -143,23 +143,48 @@ test('Property 6: Receipt Integrity — step totals and brain metrics match aggr
   }
 });
 
-test('Property 7: Customs Gate Independent Audit — flags date, ID, and facility tokens in egress payload', () => {
-  const vault = new LocalVault();
-  // Assume a leaky payload where DOB, ORDER ID, and Insurance ID are present
-  const leakyText = 'PATIENT: PERSON_A DOB: 04/18/1982 ORDER ID: ORD-2026-88192 INSURANCE: BCBS-NY-90238102';
-  const audit = auditOutboundPayload(leakyText, 'Explain lab', vault);
+test('Property 7: Customs Gate Independent Audit — flags dates, birth/age, names, IDs, phones, emails, URLs, addresses', () => {
+  const sampleLines = [
+    { text: 'Patient visit on 18 April 1982 for evaluation.', expectedSecret: '18 April 1982', type: 'DATE' as const },
+    { text: 'Patient was born on 18 April 1982.', expectedSecret: '18 April 1982', type: 'DATE' as const },
+    { text: 'Follow-up scheduled on April 18, 1982.', expectedSecret: 'April 18, 1982', type: 'DATE' as const },
+    { text: 'Patient record with DOB: 04/18/1982.', expectedSecret: '04/18/1982', type: 'DATE' as const },
+    { text: 'Patient is 42 years old.', expectedSecret: '42 years old', type: 'HEALTH' as const },
+    { text: 'Signed by Dr. Robert Sterling.', expectedSecret: 'Dr. Robert Sterling', type: 'PERSON' as const },
+    { text: 'Insurance policy BCBS-NY-90238102 active.', expectedSecret: 'BCBS-NY-90238102', type: 'ID' as const },
+    { text: 'Account balance ID 94821049282.', expectedSecret: '94821049282', type: 'ID' as const },
+    { text: 'Contact patient at eleanor.vance@gmail.com.', expectedSecret: 'eleanor.vance@gmail.com', type: 'EMAIL' as const },
+    { text: 'Call patient at (555) 234-8901.', expectedSecret: '(555) 234-8901', type: 'PHONE' as const },
+    { text: 'Home address 742 Evergreen Terrace.', expectedSecret: '742 Evergreen Terrace', type: 'ADDRESS' as const }
+  ];
 
-  // Must detect review items and block release
-  assert.strictEqual(audit.passed, false);
-  assert.ok(audit.itemsNeedingReview.length >= 2, `Expected at least 2 items needing review, got ${audit.itemsNeedingReview.length}`);
-  const tokens = audit.itemsNeedingReview.map(i => i.token);
-  assert.ok(tokens.some(t => t.includes('04/18/1982') || t.includes('1982')), 'Must flag date');
-  assert.ok(tokens.some(t => t.includes('ORD-2026-88192') || t.includes('BCBS-NY-90238102')), 'Must flag structured IDs');
+  for (const sample of sampleLines) {
+    const vault = new LocalVault();
+    const audit = auditOutboundPayload(sample.text, 'Task prompt', vault);
 
-  // Attempting to mint AuditedPayload must throw
-  assert.throws(() => {
-    sealAndAuthorizePayload(leakyText, 'Explain lab', vault);
-  }, /Customs Gate Security Violation/);
+    // 1. Release MUST be blocked
+    assert.strictEqual(audit.passed, false, `Release must be blocked for line: "${sample.text}"`);
+    assert.ok(
+      audit.itemsNeedingReview.length > 0 || audit.leaksFound.length > 0,
+      `Must detect review items or leaks for line: "${sample.text}"`
+    );
+
+    // Attempting to mint AuditedPayload must throw
+    assert.throws(() => {
+      sealAndAuthorizePayload(sample.text, 'Task prompt', vault);
+    }, /Customs Gate Security Violation/);
+
+    // 2. Simulate "Shield": mask the detected token into the vault
+    const tokenToShield = audit.itemsNeedingReview[0]?.token || sample.expectedSecret;
+    const codename = vault.getOrAssignCodename(tokenToShield, sample.type);
+    const shieldedPayload = sample.text.replace(tokenToShield, `[${codename}]`);
+
+    // 3. After Shield, the payload must NOT contain the original secret string
+    assert.ok(
+      !shieldedPayload.includes(sample.expectedSecret),
+      `After Shield, payload must not contain "${sample.expectedSecret}"`
+    );
+  }
 });
 
 test('Property 8: Vocabulary Blocklist Guard — generic lab terms are never classified as entities', () => {
@@ -280,4 +305,32 @@ PATIENT NAME: Eleanor Vance                 DOB: 04/18/1982`;
   // Verify that in Strict mode, METROPOLITAN GENERAL HEALTH SYSTEM is masked with an ORG codename
   assert.ok(!maskRes.maskedText.includes('METROPOLITAN GENERAL HEALTH SYSTEM'), 'Header organization must be masked in Strict mode');
   assert.ok(maskRes.maskedText.includes('ORG_'), 'Header must contain assigned ORG codename');
+});
+
+test('Property 13: Detector Match Invariant — no payload containing a detector match can be released without an explicit Allow', () => {
+  const detectorCases = [
+    { text: 'Patient was born on 18 April 1982.', token: '18 April 1982' },
+    { text: 'Follow-up scheduled on April 18, 1982.', token: 'April 18, 1982' },
+    { text: 'Attending physician Dr. Robert Sterling.', token: 'Dr. Robert Sterling' },
+    { text: 'Policy BCBS-NY-90238102 valid.', token: 'BCBS-NY-90238102' },
+    { text: 'Patient age: 42 years old.', token: '42 years old' },
+    { text: 'Emergency contact (555) 234-8901.', token: '(555) 234-8901' },
+    { text: 'Billing office 742 Evergreen Terrace.', token: '742 Evergreen Terrace' }
+  ];
+
+  for (const c of detectorCases) {
+    const vault = new LocalVault();
+
+    // 1. Without explicit Allow, release is strictly blocked and throws
+    assert.throws(() => {
+      sealAndAuthorizePayload(c.text, 'Task prompt', vault);
+    }, /Customs Gate Security Violation/, `Must throw security violation without explicit allow for token "${c.token}"`);
+
+    // 2. With explicit Allow, sealAndAuthorizePayload succeeds and issues valid AuditedPayload
+    const approvedTokens = new Set([c.token]);
+    const payload = sealAndAuthorizePayload(c.text, 'Task prompt', vault, approvedTokens);
+    assert.ok(payload, 'Must return payload when token is explicitly allowed');
+    assert.strictEqual(payload.auditPassed, true, 'Audit must pass when token is explicitly allowed');
+    assert.ok(payload.charsSent > 0);
+  }
 });

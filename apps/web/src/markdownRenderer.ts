@@ -295,7 +295,27 @@ export function renderUnsealedOutput(
       if (parsed && (parsed.needsAttention || parsed.normal || parsed.questionsForDoctor || parsed.safetyNote)) {
         return htmlPrefix + renderMedicalLabCards(parsed);
       }
-    } catch {}
+    } catch {
+      // JSON parse error handled below
+    }
+  }
+
+  // If this was expected to be a medical lab response, render an honest fallback notice instead of raw JSON
+  if (caseId === 'medical' || rawText.includes('needsAttention') || rawText.includes('safetyNote')) {
+    return htmlPrefix + `
+      <div class="p-3 bg-amber-950/40 border border-amber-800/80 rounded text-amber-200 text-xs space-y-2 font-sans">
+        <div class="font-bold flex items-center space-x-1.5 text-amber-300">
+          <span>⚠️</span>
+          <span>Structured Clinical Card Parsing Notice</span>
+        </div>
+        <div class="text-[11px] text-gray-300 leading-relaxed">
+          The model output did not parse as structured laboratory cards. Displaying sanitized narrative summary:
+        </div>
+        <div class="p-2.5 bg-[#121620] rounded border border-gray-800 font-mono text-[11px] text-gray-200 whitespace-pre-wrap leading-relaxed">
+          ${renderSafeMarkdown(rawText)}
+        </div>
+      </div>
+    `;
   }
 
   // Render with styled sanitized Markdown

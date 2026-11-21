@@ -6,7 +6,7 @@ export const CASE_FILES: CaseFile[] = [
     title: 'Medical Lab Translator',
     category: 'Healthcare & Clinical Records',
     description: 'Translates dense hematology & metabolic laboratory findings into plain English with questions for your doctor.',
-    cloudTaskPrompt: 'Explain these clinical lab findings in structured JSON format with fields needsAttention[{test,value,range,explanation}], normal[], questionsForDoctor[], and safetyNote stating this is not a diagnosis. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
+    cloudTaskPrompt: 'Explain these clinical lab findings in structured JSON format with fields needsAttention[{test,value,range,explanation}], normal[], questionsForDoctor[], and safetyNote stating this is not a diagnosis. Write questionsForDoctor in the first person ("Should I...", "What should I..."), explicitly mention the ordering physician by their exact token (e.g. PERSON_B or PHYSICIAN_A), and avoid diagnostic labels, phrasing out-of-range values as "above the reference range, discuss with your clinician". Reproduce placeholder tokens (PERSON_A, PERSON_B, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
     defaultInput: `METROPOLITAN GENERAL HEALTH SYSTEM
 CLINICAL LABORATORY SERVICES — CONFIDENTIAL PATIENT RECORD
 ================================================================================
