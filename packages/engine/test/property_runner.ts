@@ -199,3 +199,53 @@ test('Property 9: Approved Tokens Invariant — human-in-the-loop approval allow
   assert.strictEqual(payload.auditPassed, true);
   assert.ok(payload.charsSent > 0);
 });
+
+test('Property 10: Oracle Placeholder Token Integrity & Generic Stand-in Warning Check', () => {
+  const vault = new LocalVault();
+  vault.getOrAssignCodename('Eleanor Vance', 'PERSON'); // PERSON_A
+  vault.getOrAssignCodename('Dr. Robert Sterling', 'PERSON'); // PERSON_B
+  vault.getOrAssignCodename('Metro Health North', 'ORG'); // ORG_A
+
+  const outboundPayload = 'PATIENT NAME: PERSON_A ATTENDING: PERSON_B FACILITY: ORG_A';
+
+  // Case A: Model incorrectly substitutes generic stand-ins "PATIENT" and "PHYSICIAN"
+  const badModelResponse = 'Analysis completed for PATIENT. Ordered by PHYSICIAN at ORG_A.';
+  const badUnseal = unsealResponse(badModelResponse, vault, outboundPayload);
+
+  assert.strictEqual(badUnseal.hasGenericStandIns, true, 'Must flag generic stand-ins');
+  assert.ok(badUnseal.genericStandInsFound.includes('PATIENT'), 'Must detect PATIENT');
+  assert.ok(badUnseal.genericStandInsFound.includes('PHYSICIAN'), 'Must detect PHYSICIAN');
+  assert.ok(badUnseal.warnings.some(w => w.includes('generic stand-in')), 'Must emit warning');
+  assert.strictEqual(badUnseal.allPayloadTokensHandled, false, 'PERSON_A and PERSON_B were omitted');
+  assert.ok(badUnseal.unhandledPayloadTokens.includes('PERSON_A'));
+  assert.ok(badUnseal.unhandledPayloadTokens.includes('PERSON_B'));
+
+  // Case B: Model faithfully reproduces exact placeholder tokens
+  const goodModelResponse = 'Analysis completed for PERSON_A. Ordered by PERSON_B at ORG_A.';
+  const goodUnseal = unsealResponse(goodModelResponse, vault, outboundPayload);
+
+  assert.strictEqual(goodUnseal.hasGenericStandIns, false, 'Should not flag generic stand-ins');
+  assert.strictEqual(goodUnseal.genericStandInsFound.length, 0);
+  assert.strictEqual(goodUnseal.allPayloadTokensHandled, true, 'All payload tokens handled');
+  assert.strictEqual(goodUnseal.unhandledPayloadTokens.length, 0);
+  assert.strictEqual(goodUnseal.unsealedText, 'Analysis completed for Eleanor Vance. Ordered by Dr. Robert Sterling at Metro Health North.');
+  assert.strictEqual(goodUnseal.unsealedCount, 3);
+});
+
+test('Property 11: Facility Classifier & Adjacent Token Merging — "Metro Health North" as single ORG', () => {
+  const text = 'PATIENT: Eleanor Vance ATTENDING: Dr. Robert Sterling FACILITY: Metro Health North in Manhattan';
+  const spans = scanWithRules(text);
+  const vault = new LocalVault();
+  const maskRes = maskText(text, spans, vault, 'Strict');
+
+  const facilitySpans = maskRes.spans.filter(s => s.type === 'ORG');
+  assert.ok(facilitySpans.length >= 1, 'Should detect ORG span for facility');
+  const metroHealthNorthSpan = facilitySpans.find(s => s.text === 'Metro Health North');
+  assert.ok(metroHealthNorthSpan, 'Must merge adjacent tokens into single "Metro Health North" ORG span');
+  assert.strictEqual(metroHealthNorthSpan.type, 'ORG');
+
+  // Verify that "Metro Health North" was NOT split or classified as PERSON
+  const personSpans = maskRes.spans.filter(s => s.type === 'PERSON');
+  const badPerson = personSpans.find(s => s.text.includes('Health'));
+  assert.strictEqual(badPerson, undefined, 'Facility must never be classified as PERSON');
+});

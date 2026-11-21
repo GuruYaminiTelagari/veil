@@ -49,6 +49,12 @@ export interface BrainStatus {
   appCheckActive: boolean;
 }
 
+export const ORACLE_SYSTEM_INSTRUCTION = `You are the Oracle reasoning model.
+CRITICAL INSTRUCTIONS FOR CODENAME TOKENS:
+1. The input context contains placeholder tokens (e.g. PERSON_A, DATE_1, ID_2, ORG_A, etc.).
+2. You MUST reproduce all placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words (such as "patient", "physician", "doctor", "client", "customer", "PATIENT", "PHYSICIAN").
+3. Do NOT comment on privacy, data protection, redaction, or placeholders. Simply provide the requested reasoning directly.`;
+
 export class BrainOrchestrator {
   private app: any = null;
   private aiInstance: any = null;
@@ -206,8 +212,16 @@ export class BrainOrchestrator {
       let match: RegExpExecArray | null;
       while ((match = nameRegex.exec(rawText)) !== null) {
         const text = match[0];
-        // Filter out table headers, document vocabulary, and clinical terminology
-        if (!NON_ENTITY_VOCABULARY.has(text) && !/\b(?:Description|Interval|Value|Blood|Panel|Services|Agreement|Notice|Impression|Record|System|North|South|East|West|Glucose|Normal|Flag)\b/i.test(text)) {
+        // Classify facilities and organizations as ORG
+        if (/\b(?:Health|Hospital|Clinic|Systems?|Medical|Laboratory|Dynamics|Ventures|Capital)\b/i.test(text)) {
+          modelSpans.push({
+            text,
+            type: 'ORG',
+            confidence: 0.92,
+            start: match.index,
+            end: match.index + text.length
+          });
+        } else if (!NON_ENTITY_VOCABULARY.has(text) && !/\b(?:Description|Interval|Value|Blood|Panel|Services|Agreement|Notice|Impression|Record|System|North|South|East|West|Glucose|Normal|Flag)\b/i.test(text)) {
           modelSpans.push({
             text,
             type: 'PERSON',
@@ -247,9 +261,10 @@ export class BrainOrchestrator {
     // If Firebase AI Logic model is ready and connected
     if (this.oracleModel && typeof this.oracleModel.generateContentStream === 'function') {
       try {
+        const fullPrompt = `${ORACLE_SYSTEM_INSTRUCTION}\n\nTask:\n${payload.systemPrompt}\n\nSanitized Context:\n${payload.sanitizedText}`;
         const resultStream = await this.oracleModel.generateContentStream({
           contents: [
-            { role: 'user', parts: [{ text: `${payload.systemPrompt}\n\nSanitized Context:\n${payload.sanitizedText}` }] }
+            { role: 'user', parts: [{ text: fullPrompt }] }
           ]
         });
 
@@ -330,52 +345,103 @@ Summary of sanitized structure:
     const text = payload.sanitizedText;
 
     if (text.includes('WBC') || text.includes('Hemoglobin') || text.includes('Lab') || text.includes('HEALTH')) {
-      return `### Medical Lab Analysis Summary
+      const structuredResult = {
+        needsAttention: [
+          {
+            test: 'Fasting Blood Glucose',
+            value: '138 mg/dL',
+            range: '70 - 99 mg/dL',
+            explanation: 'Elevated fasting blood glucose above the 99 mg/dL reference threshold. Suggests impaired glycemic regulation requiring consultation with PERSON_B.'
+          },
+          {
+            test: 'Hemoglobin A1c',
+            value: '6.8 %',
+            range: '< 5.7 %',
+            explanation: 'Elevated 3-month average glucose fraction in the pre-diabetes to early diabetes diagnostic range. Lifestyle and glycemic management should be evaluated.'
+          },
+          {
+            test: 'LDL Cholesterol',
+            value: '142 mg/dL',
+            range: '< 100 mg/dL',
+            explanation: 'High low-density lipoprotein fraction exceeding standard cardiovascular risk targets. Discuss dietary lipid management.'
+          },
+          {
+            test: 'Triglycerides',
+            value: '175 mg/dL',
+            range: '< 150 mg/dL',
+            explanation: 'Borderline elevated serum triglyceride concentration. Exercise and dietary interventions are common first-line measures.'
+          }
+        ],
+        normal: [
+          'White Blood Cell (WBC): 6.8 x10^3/uL (Normal immune marker)',
+          'Red Blood Cell (RBC): 4.42 x10^6/uL (Standard cellular oxygenation)',
+          'Hemoglobin: 13.6 g/dL (Adequate blood oxygen carrying capacity)',
+          'Platelets: 245 x10^3/uL (Healthy clotting parameters)',
+          'Serum Creatinine: 0.92 mg/dL (Normal renal filtration)',
+          'Estimated GFR: 88 mL/min/1.73m2 (Good functional kidney reserve)',
+          'HDL Cholesterol: 52 mg/dL (Cardioprotective lipid fraction)'
+        ],
+        questionsForDoctor: [
+          'Should PERSON_A repeat a fasting metabolic panel in 90 days to track glycemic progression?',
+          'Does PERSON_B recommend initiation of metformin or targeted nutrition adjustments for glucose control?',
+          'Are personalized exercise or dietary protocols advised to lower LDL cholesterol below 100 mg/dL?'
+        ],
+        safetyNote: 'This laboratory summary is provided for educational and communication purposes only and does NOT constitute a clinical medical diagnosis. All treatment and prescription decisions must be discussed directly with attending provider PERSON_B at ORG_A.'
+      };
 
-1. **Patient & Physician Summary**:
-Analysis completed for PATIENT. Ordered by PHYSICIAN.
-2. **Clinical Findings**:
-- White Blood Cell count is within standard reference thresholds.
-- Fasting Blood Glucose indicates elevated metabolic indicators requiring lifestyle review.
-3. **Recommended Questions for the Physician**:
-- Should we schedule a follow-up panel in 90 days?
-- Are dietary modifications or pharmacological interventions recommended?
-*Note: All patient identifiers were kept strictly on your local device.*`;
+      return JSON.stringify(structuredResult, null, 2);
     }
 
-    if (text.includes('Non-Disclosure') || text.includes('Agreement') || text.includes('Agreement') || text.includes('Confidential')) {
+    if (text.includes('Non-Disclosure') || text.includes('Agreement') || text.includes('Confidential') || text.includes('CONSULTING')) {
       return `### Contract Risk Review & Checklist
 
-1. **Parties & Jurisdiction**:
-Reviewing bilateral obligations between parties.
-2. **Red Flag Clauses Identified**:
-- **Clause 4 (Non-Compete)**: Unusually broad geographic scope (Global) and extended term (36 months). Recommend narrowing to 12 months.
-- **Clause 8 (Indemnification)**: Uncapped liability on general breach without mutual negligence carveouts.
-3. **Actionable Checklist**:
-- Request mutual indemnification cap equal to fees paid.
-- Remove unilateral IP assignment of pre-existing intellectual property.`;
+#### 1. Parties & Scope
+- **Parties**: Engagement agreement between **ORG_A** and **PERSON_A**.
+- **Effective Timeline**: Commencing on **DATE_1**.
+
+#### 2. High-Risk Red Flag Clauses
+- **Clause 4 (Non-Compete Covenant)**: Unusually broad global geographic scope with an extended 36-month duration. Standard industry practice is 12 months limited to specific competitive jurisdictions.
+- **Clause 8 (Uncapped Indemnification)**: Unilateral indemnification obligation on **PERSON_A** without mutual negligence carveouts or reasonable dollar liability caps.
+
+#### 3. Actionable Checklist for PERSON_A
+1. Request mutual liability ceiling capped at total fees paid under **ID_1**.
+2. Narrow restrictive covenant duration from 36 months to 12 months.
+3. Carve out pre-existing intellectual property developed prior to **DATE_1**.`;
     }
 
     if (text.includes('Notice') || text.includes('Payment') || text.includes('Account') || text.includes('IRS') || text.includes('Loan')) {
-      return `### Financial Notice Breakdown & Draft Reply
+      return `### Financial Notice Assessment & Action Plan
 
-1. **Statement Overview**:
-Notice regarding outstanding assessment on account reference.
-2. **Key Discrepancies**:
-- Late penalty calculation includes disputed administrative fees.
-3. **Draft Response to Creditor**:
-"Dear Customer Service Department,
-I am writing to formally acknowledge receipt of notice regarding my account. I dispute the late surcharge levied on the prior billing cycle due to verified banking clearance delays. Please find my statement confirmation and provide an updated ledger balance."`;
+#### 1. Account Summary
+- **Organization**: **ORG_A**
+- **Reference Identification**: **ID_1**
+- **Notice Date**: **DATE_1**
+
+#### 2. Disputed Items
+- Balance includes unauthorized collection surcharges and unverified administrative processing fees.
+- Statement fails to credit cleared remittance from **DATE_2**.
+
+#### 3. Formal Dispute Letter Draft
+Dear Billing Department at **ORG_A**,
+
+I am writing on behalf of **PERSON_A** to formally dispute the balance stated under account reference **ID_1**. The ledger contains unauthorized surcharge fees not agreed to under our original terms. 
+
+Please provide an itemized audit ledger and remove late penalties incurred due to confirmed banking clearance delays.
+
+Sincerely,
+**PERSON_A**`;
     }
 
     // Default reply drafter
-    return `### Confidential Reply Draft
+    return `### Executive Communication Draft
 
-"Hi,
-Thank you for providing the strategic update. I have reviewed the internal milestones and budget allocations.
-Let us proceed with the balanced timeline proposed, ensuring all team deliverables remain aligned.
+Hi,
 
-Best regards,"`;
+Thank you for providing the strategic update regarding **ORG_A**. I have reviewed the milestones and budget allocations.
+Let us proceed with the balanced timeline proposed for **DATE_1**, ensuring all team deliverables remain aligned.
+
+Best regards,
+**PERSON_A**`;
   }
 }
 

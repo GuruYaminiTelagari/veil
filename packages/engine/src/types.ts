@@ -126,6 +126,10 @@ export interface UnsealResult {
   unsealedCount: number;
   warnings: string[];
   hallucinations: string[];
+  hasGenericStandIns: boolean;
+  genericStandInsFound: string[];
+  unhandledPayloadTokens: string[];
+  allPayloadTokensHandled: boolean;
 }
 
 export type CaseFileId = 'medical' | 'contract' | 'money' | 'reply';

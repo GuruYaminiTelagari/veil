@@ -11,7 +11,8 @@ import type {
   SensitivityLevel,
   BorderReceipt,
   LeakAuditResult,
-  AuditFlaggedItem
+  AuditFlaggedItem,
+  UnsealResult
 } from '../../packages/engine/src/types.ts';
 import { CASE_FILES } from './cases.ts';
 import { sound } from './audio.ts';
@@ -20,6 +21,7 @@ import { renderReceiptHTML } from './receiptComponent.ts';
 import { renderJudgeDrawer } from './judgeDrawer.ts';
 import { renderLedgerModal } from './ledgerModal.ts';
 import { renderPouchModal, PouchItem } from './pouchModal.ts';
+import { renderUnsealedOutput } from './markdownRenderer.ts';
 
 const ICONS = {
   folder: `<svg class="w-3.5 h-3.5 inline-block mr-1 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>`,
@@ -51,6 +53,7 @@ class VeilApp {
   private holdTimer: any = null;
   private cloudResponse = '';
   private unsealedResponse = '';
+  private unsealResult: UnsealResult | null = null;
   private activeReceipt: BorderReceipt | null = null;
   private currentBrainMeter = 100;
   private customEntityInput = '';
@@ -151,6 +154,19 @@ class VeilApp {
     this.render();
   }
 
+  private removeSpansByIndices(indices: number[]) {
+    const sorted = [...indices].sort((a, b) => b - a);
+    for (const idx of sorted) {
+      const removed = this.spans.splice(idx, 1)[0];
+      if (removed) {
+        this.unmaskedSpans.push(removed);
+      }
+    }
+    sound.playSealCrack();
+    this.recomputeMask();
+    this.render();
+  }
+
   private restoreSpan(index: number) {
     const restored = this.unmaskedSpans.splice(index, 1)[0];
     if (restored) {
@@ -158,6 +174,21 @@ class VeilApp {
       this.approvedTokens.delete(restored.text);
       sound.playSealCrack();
     }
+    this.recomputeMask();
+    this.render();
+  }
+
+  private restoreSpansByIndices(indices: number[]) {
+    const sorted = [...indices].sort((a, b) => b - a);
+    for (const idx of sorted) {
+      const restored = this.unmaskedSpans.splice(idx, 1)[0];
+      if (restored) {
+        this.spans.push(restored);
+        this.approvedTokens.delete(restored.text);
+      }
+    }
+    this.spans.sort((a, b) => a.start - b.start);
+    sound.playSealCrack();
     this.recomputeMask();
     this.render();
   }
@@ -415,9 +446,10 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
     // 6. On-Device Unseal & Verification
     const unsealStart = Date.now();
-    const unsealRes = unsealResponse(this.cloudResponse, this.vault);
+    const unsealRes = unsealResponse(this.cloudResponse, this.vault, auditedPayload.sanitizedText);
     receiptBuilder.recordStep('On-Device Unseal & Verify', 'DEVICE', Date.now() - unsealStart, this.cloudResponse.length, unsealRes.unsealedText.length);
 
+    this.unsealResult = unsealRes;
     this.unsealedResponse = unsealRes.unsealedText;
 
     // Complete Receipt
@@ -625,29 +657,54 @@ Notice: Insurance claim pending authorization with BCBS.`;
                       <button id="btn-restore-all-masks" class="text-[9px] text-amber-900 font-bold hover:underline cursor-pointer">🔄 Restore All</button>
                     </div>
                     <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
-                      ${
-                        this.spans.length === 0
-                          ? '<span class="text-gray-500 italic text-[10px]">No sensitive entities detected.</span>'
-                          : this.spans.map((s, idx) => `
-                            <button class="wax-seal-chip hover:opacity-80 transition cursor-pointer" data-span-index="${idx}" title="Click to unmask this entity">
-                              <span>🛡️ ${s.codename || s.type}</span>
-                              <span class="text-[8px] opacity-80">(${s.text})</span>
-                              <span class="text-[8px] ml-0.5">✕</span>
-                            </button>
-                          `).join('')
-                      }
+                      ${(() => {
+                        if (this.spans.length === 0) {
+                          return '<span class="text-gray-500 italic text-[10px]">No sensitive entities detected.</span>';
+                        }
+                        const entityGroups = new Map<string, { span: SensitiveSpan; count: number; indices: number[] }>();
+                        this.spans.forEach((s, idx) => {
+                          const key = s.text.toLowerCase();
+                          if (!entityGroups.has(key)) {
+                            entityGroups.set(key, { span: s, count: 1, indices: [idx] });
+                          } else {
+                            const g = entityGroups.get(key)!;
+                            g.count++;
+                            g.indices.push(idx);
+                          }
+                        });
+                        return Array.from(entityGroups.values()).map(g => `
+                          <button class="wax-seal-chip hover:opacity-80 transition cursor-pointer" data-span-indices="${g.indices.join(',')}" title="Click to unmask this entity">
+                            <span>🛡️ ${g.span.codename || g.span.type}</span>
+                            <span class="text-[8px] opacity-80">(${g.span.text}${g.count > 1 ? ` ×${g.count}` : ''})</span>
+                            <span class="text-[8px] ml-0.5">✕</span>
+                          </button>
+                        `).join('');
+                      })()}
                     </div>
 
                     ${this.unmaskedSpans.length > 0 ? `
                       <div class="mt-2 pt-1.5 border-t border-gray-400/60">
                         <div class="text-[9px] text-gray-700 font-bold mb-1">Unmasked Entities (Click to re-shield):</div>
                         <div class="flex flex-wrap gap-1 max-h-14 overflow-y-auto">
-                          ${this.unmaskedSpans.map((s, idx) => `
-                            <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[9px] transition cursor-pointer flex items-center space-x-1" data-restore-index="${idx}" title="Click to put this back into the vault">
-                              <span>+ Re-shield:</span>
-                              <span class="font-bold">${s.text}</span>
-                            </button>
-                          `).join('')}
+                          ${(() => {
+                            const unmaskedGroups = new Map<string, { span: SensitiveSpan; count: number; indices: number[] }>();
+                            this.unmaskedSpans.forEach((s, idx) => {
+                              const key = s.text.toLowerCase();
+                              if (!unmaskedGroups.has(key)) {
+                                unmaskedGroups.set(key, { span: s, count: 1, indices: [idx] });
+                              } else {
+                                const g = unmaskedGroups.get(key)!;
+                                g.count++;
+                                g.indices.push(idx);
+                              }
+                            });
+                            return Array.from(unmaskedGroups.values()).map(g => `
+                              <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[9px] transition cursor-pointer flex items-center space-x-1" data-restore-indices="${g.indices.join(',')}" title="Click to put this back into the vault">
+                                <span>+ Re-shield:</span>
+                                <span class="font-bold">${g.span.text}${g.count > 1 ? ` ×${g.count}` : ''}</span>
+                              </button>
+                            `).join('');
+                          })()}
                         </div>
                       </div>
                     ` : ''}
@@ -761,7 +818,6 @@ Notice: Insurance claim pending authorization with BCBS.`;
               <span class="text-[9px] ${gatePassed ? 'text-gray-400' : 'text-amber-400 font-bold'} font-mono mt-1 text-center leading-tight">
                 ${gatePassed ? 'Hold 0.5s to Authorize<br/>(or double-click to stamp)' : 'Resolve flagged items<br/>to unlock release'}
               </span>
-              <div class="text-[8px] text-gray-500 font-mono mt-1">AuditedPayload Token Required</div>
             </div>
           </section>
 
@@ -783,7 +839,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 <div class="flex justify-between items-center text-[10px] font-mono text-gray-400 mb-1 shrink-0">
                   <span>WHAT LEAVES THE DEVICE (Sanitized Document Only):</span>
                   ${gatePassed ? `
-                    <span class="text-emerald-400 font-bold text-[10px]">✓ Gate Cleared: ${this.vault.size()} Secrets Shielded (0 Leaks)</span>
+                    <span class="text-emerald-400 font-bold text-[10px]">✓ Gate Cleared: ${this.vault.size()} masked, 0 flagged for review</span>
                   ` : `
                     <span class="text-amber-400 font-bold text-[10px]">⚠️ ${unreviewedCount} item(s) need review</span>
                   `}
@@ -796,11 +852,16 @@ Notice: Insurance claim pending authorization with BCBS.`;
               <!-- UNSEALED REASONING SYNTHESIS / ANSWER (INNER SCROLLABLE PANEL 2) -->
               <div class="flex flex-col flex-1 min-h-0">
                 <div class="flex justify-between items-center text-[10px] font-mono text-amber-300 mb-1 shrink-0">
-                  <span>UNSEALED FINAL SYNTHESIS (Real Values Restored Locally):</span>
+                  <span class="flex items-center space-x-1">
+                    <span>${this.unsealResult?.hasGenericStandIns ? '⚠️' : '🛡️'}</span>
+                    <span class="font-bold">${this.unsealResult?.hasGenericStandIns ? 'STAND-IN WARNING' : 'UNSEALED FINAL SYNTHESIS'}</span>
+                    <span class="text-gray-400 font-normal">(${this.unsealResult?.hasGenericStandIns ? 'Generic words detected' : 'Real Values Restored Locally'}):</span>
+                  </span>
                   <span class="text-gray-400 text-[9px]">Wax Seals Cracked On-Device</span>
                 </div>
-                <div id="oracle-streaming-content" class="flex-1 min-h-0 w-full bg-[#0D1117] text-white font-mono text-xs p-3 rounded border border-gray-700 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text">
-                  ${this.unsealedResponse || this.cloudResponse || `
+                <div id="oracle-streaming-content" class="flex-1 min-h-0 w-full bg-[#0D1117] text-white text-xs p-3 rounded border border-gray-700 overflow-y-auto leading-relaxed select-text">
+                  ${(this.unsealedResponse || this.cloudResponse) ? 
+                    renderUnsealedOutput(this.unsealedResponse || this.cloudResponse, currentCase.id, this.unsealResult) : `
                     <div class="p-2.5 bg-[#121620] border border-gray-700/80 rounded space-y-2 font-sans">
                       <div class="flex items-center justify-between border-b border-gray-700/60 pb-1.5">
                         <div class="flex items-center space-x-1.5 text-gray-200 font-bold text-xs">
@@ -937,16 +998,30 @@ Notice: Insurance claim pending authorization with BCBS.`;
     // Vault chips click
     document.querySelectorAll('.wax-seal-chip').forEach(btn => {
       btn.addEventListener('click', e => {
-        const idx = parseInt((e.currentTarget as HTMLElement).getAttribute('data-span-index') || '-1', 10);
-        if (idx >= 0) this.removeSpan(idx);
+        const el = e.currentTarget as HTMLElement;
+        const indicesAttr = el.getAttribute('data-span-indices');
+        if (indicesAttr) {
+          const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
+          this.removeSpansByIndices(indices);
+        } else {
+          const idx = parseInt(el.getAttribute('data-span-index') || '-1', 10);
+          if (idx >= 0) this.removeSpan(idx);
+        }
       });
     });
 
     // Re-shield unmasked items
-    document.querySelectorAll('[data-restore-index]').forEach(btn => {
+    document.querySelectorAll('[data-restore-indices], [data-restore-index]').forEach(btn => {
       btn.addEventListener('click', e => {
-        const idx = parseInt((e.currentTarget as HTMLElement).getAttribute('data-restore-index') || '-1', 10);
-        if (idx >= 0) this.restoreSpan(idx);
+        const el = e.currentTarget as HTMLElement;
+        const indicesAttr = el.getAttribute('data-restore-indices');
+        if (indicesAttr) {
+          const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
+          this.restoreSpansByIndices(indices);
+        } else {
+          const idx = parseInt(el.getAttribute('data-restore-index') || '-1', 10);
+          if (idx >= 0) this.restoreSpan(idx);
+        }
       });
     });
 

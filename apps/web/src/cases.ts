@@ -6,7 +6,7 @@ export const CASE_FILES: CaseFile[] = [
     title: 'Medical Lab Translator',
     category: 'Healthcare & Clinical Records',
     description: 'Translates dense hematology & metabolic laboratory findings into plain English with questions for your doctor.',
-    cloudTaskPrompt: 'Explain these clinical lab findings in clear, empathetic plain language for the patient. Highlight any flagged values and generate 3 specific, informed questions to ask the attending physician.',
+    cloudTaskPrompt: 'Explain these clinical lab findings in structured JSON format with fields needsAttention[{test,value,range,explanation}], normal[], questionsForDoctor[], and safetyNote stating this is not a diagnosis. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
     defaultInput: `METROPOLITAN GENERAL HEALTH SYSTEM
 CLINICAL LABORATORY SERVICES — CONFIDENTIAL PATIENT RECORD
 ================================================================================
@@ -45,7 +45,7 @@ Direct laboratory inquiries: lab-results@metrohealth.example.com or secure porta
     title: 'Contract Red Flags',
     category: 'Legal Agreements & Offers',
     description: 'Scans non-disclosure and consulting agreements to isolate toxic terms, indefinite non-competes, and uncapped liabilities.',
-    cloudTaskPrompt: 'Analyze this consulting agreement against standard commercial norms. Flag high-risk clauses (such as unreasonable non-competes or uncapped liabilities) and generate an actionable checklist of counter-proposals.',
+    cloudTaskPrompt: 'Analyze this consulting agreement against standard commercial norms. Flag high-risk clauses (such as unreasonable non-competes or uncapped liabilities) and generate an actionable checklist of counter-proposals. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
     defaultInput: `CONSULTING SERVICES & INTELLECTUAL PROPERTY ASSIGNMENT AGREEMENT
 ================================================================================
 This Agreement is entered into as of November 12, 2026, by and between:
@@ -78,7 +78,7 @@ Consultant: Julian Mercer`
     title: 'Money Letter',
     category: 'Finance, Banking & Taxes',
     description: 'Decodes aggressive collection demands and debt notices, auditing interest calculations and drafting a formal dispute.',
-    cloudTaskPrompt: 'Audit this financial notice. Explain the legal obligations in plain terms, identify any questionable or disputed surcharges, and draft a formal, legally grounded letter disputing unauthorized fees.',
+    cloudTaskPrompt: 'Audit this financial notice. Explain the legal obligations in plain terms, identify any questionable or disputed surcharges, and draft a formal, legally grounded letter disputing unauthorized fees. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
     defaultInput: `MERIDIAN PACIFIC FINANCIAL GROUP
 RECOVERY AND LOSS MITIGATION DIVISION
 100 Financial Plaza, Suite 1400, Chicago, IL 60606
@@ -111,7 +111,7 @@ If you believe this calculation includes unauthorized surcharges or if you have 
     title: 'Reply Drafter',
     category: 'Executive Communications',
     description: 'Synthesizes sensitive internal email threads to compose diplomatically worded replies while shielding non-public disclosures.',
-    cloudTaskPrompt: 'Draft an executive, tactful reply to this confidential email that acknowledges the proposed financial terms while protecting proprietary restructuring timelines from premature external visibility.',
+    cloudTaskPrompt: 'Draft an executive, tactful reply to this confidential email that acknowledges the proposed financial terms while protecting proprietary restructuring timelines from premature external visibility. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
     defaultInput: `From: Elena Rostova <elena.rostova@horizonventures.example.com>
 To: Devon Sterling <devon.sterling@horizonventures.example.com>, Marcus Vance <m.vance@horizonventures.example.com>
 Date: Wed, Nov 18, 2026 at 6:42 PM

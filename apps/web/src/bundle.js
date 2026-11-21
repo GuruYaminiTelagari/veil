@@ -145,7 +145,17 @@ export function scanWithRules(text) {
   }
 
   // Facilities, Organizations, and Clinics
-  const facilityRegex = /\b(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+(?:Health System|Health North|Health South|Health East|Health West|Health|Hospital|Clinic|Medical Center|Medical North|Medical South|Laboratory|Dynamics Inc\.|Dynamics|Capital|Ventures|Financial Group))\b/g;
+  const labeledFacilityRegex = /\bFACILITY\s*[:#]\s*([A-Za-z0-9\s]+?)(?=(?:\s+[A-Z\s]+:|\n|$))/gi;
+  while ((match = labeledFacilityRegex.exec(text)) !== null) {
+    const fullMatch = match[0];
+    const val = match[1].trim();
+    if (val && !NON_ENTITY_VOCABULARY.has(val)) {
+      const idx = match.index + fullMatch.indexOf(val);
+      addSpan(idx, idx + val.length, val, 'ORG', 0.98);
+    }
+  }
+
+  const facilityRegex = /\b(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+(?:Health System|Health North|Health South|Health East|Health West|Health|Hospital|Clinic|Medical Center|Medical North|Medical South|Laboratory|Systems|System|Dynamics Inc\.|Dynamics|Capital|Ventures|Financial Group))\b/g;
   while ((match = facilityRegex.exec(text)) !== null) {
     const matchedText = match[0];
     if (!NON_ENTITY_VOCABULARY.has(matchedText)) {
@@ -269,28 +279,67 @@ export function filterSpansByDial(spans, dial) {
 
 export function deduplicateAndMergeSpans(spans) {
   if (spans.length === 0) return [];
-  const sorted = [...spans].sort((a, b) => {
+
+  // Enforce ORG classification for any span containing facility keywords
+  const normalizedSpans = spans.map(s => {
+    if (/\b(?:Health|Hospital|Clinic|Systems?|Medical Center|Laboratory)\b/i.test(s.text)) {
+      return { ...s, type: 'ORG' };
+    }
+    return { ...s };
+  });
+
+  // Sort by start position ascending, length descending
+  const sorted = [...normalizedSpans].sort((a, b) => {
     if (a.start !== b.start) return a.start - b.start;
     return (b.end - b.start) - (a.end - a.start);
   });
 
   const merged = [];
-  let lastEnd = -1;
 
   for (const span of sorted) {
-    if (span.start >= lastEnd) {
+    if (merged.length === 0) {
       merged.push({ ...span });
-      lastEnd = span.end;
-    } else {
-      const prev = merged[merged.length - 1];
-      if (span.end > prev.end && span.confidence > prev.confidence) {
-        merged[merged.length - 1] = { ...span };
-        lastEnd = span.end;
+      continue;
+    }
+
+    const prev = merged[merged.length - 1];
+
+    if (span.start < prev.end) {
+      if (span.end > prev.end) {
+        if (prev.type === 'ORG' && (span.type === 'ORG' || /^(?:North|South|East|West|Central)$/i.test(span.text))) {
+          prev.end = span.end;
+          prev.text = span.text.length > prev.text.length ? span.text : prev.text;
+        } else if (span.confidence > prev.confidence) {
+          merged[merged.length - 1] = { ...span };
+        }
       }
+    } else if (span.start === prev.end || span.start === prev.end + 1) {
+      if (
+        (prev.type === 'ORG' && span.type === 'ORG') ||
+        (prev.type === 'ORG' && /^(?:North|South|East|West|Central|Systems?|System|Clinic|Hospital|Center)$/i.test(span.text))
+      ) {
+        prev.end = span.end;
+        prev.text = `${prev.text} ${span.text}`.trim();
+      } else {
+        merged.push({ ...span });
+      }
+    } else {
+      merged.push({ ...span });
     }
   }
 
-  return merged;
+  // De-duplicate identical spans (exact same start and end)
+  const uniqueSpans = [];
+  const seenRanges = new Set();
+  for (const s of merged) {
+    const key = `${s.start}-${s.end}-${s.type}`;
+    if (!seenRanges.has(key)) {
+      seenRanges.add(key);
+      uniqueSpans.push(s);
+    }
+  }
+
+  return uniqueSpans;
 }
 
 export function assessSensitivity(originalText, maskedSpans, dial) {
@@ -477,11 +526,65 @@ export function sealAndAuthorizePayload(sanitizedText, systemPrompt, vault, appr
 
 export const CODENAME_PATTERN = /\b([A-Z]+_[A-Z0-9]+)\b/g;
 
-export function unsealResponse(cloudResponseText, vault) {
+export const GENERIC_STAND_IN_PATTERN = /\b(PATIENT|PHYSICIAN|DOCTOR|CLIENT|CUSTOMER)\b/g;
+
+export function checkPayloadTokensHandled(payloadText, cloudResponseText) {
+  const payloadTokens = new Set();
+  let match;
+  const tokenRegex = new RegExp(CODENAME_PATTERN.source, 'g');
+
+  while ((match = tokenRegex.exec(payloadText)) !== null) {
+    payloadTokens.add(match[1]);
+  }
+
+  const handled = [];
+  const unhandled = [];
+
+  for (const token of payloadTokens) {
+    if (cloudResponseText.includes(token)) {
+      handled.push(token);
+    } else {
+      unhandled.push(token);
+    }
+  }
+
+  return {
+    handled,
+    unhandled,
+    allHandled: unhandled.length === 0
+  };
+}
+
+export function unsealResponse(cloudResponseText, vault, payloadText) {
   let unsealedText = cloudResponseText;
   let unsealedCount = 0;
   const warnings = [];
   const hallucinations = [];
+
+  // Check for generic stand-in words (e.g. PATIENT, PHYSICIAN)
+  const standInMatches = new Set();
+  let standInMatch;
+  const standInRegex = new RegExp(GENERIC_STAND_IN_PATTERN.source, 'g');
+  while ((standInMatch = standInRegex.exec(cloudResponseText)) !== null) {
+    standInMatches.add(standInMatch[1]);
+  }
+  const genericStandInsFound = Array.from(standInMatches);
+  const hasGenericStandIns = genericStandInsFound.length > 0;
+  if (hasGenericStandIns) {
+    warnings.push(`Warning: Model used generic stand-in(s) [${genericStandInsFound.join(', ')}] instead of preserving exact codename tokens.`);
+  }
+
+  // Check payload tokens if payloadText is supplied
+  let unhandledPayloadTokens = [];
+  let allPayloadTokensHandled = true;
+  if (payloadText) {
+    const check = checkPayloadTokensHandled(payloadText, cloudResponseText);
+    unhandledPayloadTokens = check.unhandled;
+    allPayloadTokensHandled = check.allHandled;
+    if (!allPayloadTokensHandled) {
+      warnings.push(`Notice: Outbound payload token(s) [${unhandledPayloadTokens.join(', ')}] were omitted from model synthesis.`);
+    }
+  }
 
   const tokensFound = new Set();
   let match;
@@ -506,7 +609,16 @@ export function unsealResponse(cloudResponseText, vault) {
     }
   }
 
-  return { unsealedText, unsealedCount, warnings, hallucinations };
+  return {
+    unsealedText,
+    unsealedCount,
+    warnings,
+    hallucinations,
+    hasGenericStandIns,
+    genericStandInsFound,
+    unhandledPayloadTokens,
+    allPayloadTokensHandled
+  };
 }
 
 // ==========================================
@@ -662,6 +774,12 @@ export class ReceiptBuilder {
 // 8. BRAIN ORCHESTRATOR (FIREBASE AI LOGIC)
 // ==========================================
 
+export const ORACLE_SYSTEM_INSTRUCTION = `You are the Oracle reasoning model.
+CRITICAL INSTRUCTIONS FOR CODENAME TOKENS:
+1. The input context contains placeholder tokens (e.g. PERSON_A, DATE_1, ID_2, ORG_A, etc.).
+2. You MUST reproduce all placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words (such as "patient", "physician", "doctor", "client", "customer", "PATIENT", "PHYSICIAN").
+3. Do NOT comment on privacy, data protection, redaction, or placeholders. Simply provide the requested reasoning directly.`;
+
 export class BrainOrchestrator {
   constructor() {
     this.isInitialized = false;
@@ -763,59 +881,105 @@ Summary of sanitized structure:
 
   generateSimulatedOracleAnswer(payload) {
     const text = payload.sanitizedText;
+
     if (text.includes('WBC') || text.includes('Hemoglobin') || text.includes('Lab') || text.includes('HEALTH')) {
-      return `### Medical Lab Analysis Summary
+      const structuredResult = {
+        needsAttention: [
+          {
+            test: 'Fasting Blood Glucose',
+            value: '138 mg/dL',
+            range: '70 - 99 mg/dL',
+            explanation: 'Elevated fasting blood glucose above the 99 mg/dL reference threshold. Suggests impaired glycemic regulation requiring consultation with PERSON_B.'
+          },
+          {
+            test: 'Hemoglobin A1c',
+            value: '6.8 %',
+            range: '< 5.7 %',
+            explanation: 'Elevated 3-month average glucose fraction in the pre-diabetes to early diabetes diagnostic range. Lifestyle and glycemic management should be evaluated.'
+          },
+          {
+            test: 'LDL Cholesterol',
+            value: '142 mg/dL',
+            range: '< 100 mg/dL',
+            explanation: 'High low-density lipoprotein fraction exceeding standard cardiovascular risk targets. Discuss dietary lipid management.'
+          },
+          {
+            test: 'Triglycerides',
+            value: '175 mg/dL',
+            range: '< 150 mg/dL',
+            explanation: 'Borderline elevated serum triglyceride concentration. Exercise and dietary interventions are common first-line measures.'
+          }
+        ],
+        normal: [
+          'White Blood Cell (WBC): 6.8 x10^3/uL (Normal immune marker)',
+          'Red Blood Cell (RBC): 4.42 x10^6/uL (Standard cellular oxygenation)',
+          'Hemoglobin: 13.6 g/dL (Adequate blood oxygen carrying capacity)',
+          'Platelets: 245 x10^3/uL (Healthy clotting parameters)',
+          'Serum Creatinine: 0.92 mg/dL (Normal renal filtration)',
+          'Estimated GFR: 88 mL/min/1.73m2 (Good functional kidney reserve)',
+          'HDL Cholesterol: 52 mg/dL (Cardioprotective lipid fraction)'
+        ],
+        questionsForDoctor: [
+          'Should PERSON_A repeat a fasting metabolic panel in 90 days to track glycemic progression?',
+          'Does PERSON_B recommend initiation of metformin or targeted nutrition adjustments for glucose control?',
+          'Are personalized exercise or dietary protocols advised to lower LDL cholesterol below 100 mg/dL?'
+        ],
+        safetyNote: 'This laboratory summary is provided for educational and communication purposes only and does NOT constitute a clinical medical diagnosis. All treatment and prescription decisions must be discussed directly with attending provider PERSON_B at ORG_A.'
+      };
 
-1. **Patient & Physician Summary**:
-Analysis completed for PATIENT. Ordered by PHYSICIAN.
-
-2. **Clinical Findings**:
-- White Blood Cell count is within standard reference thresholds.
-- Fasting Blood Glucose indicates elevated metabolic indicators requiring lifestyle review.
-
-3. **Recommended Questions for the Physician**:
-- Should we schedule a follow-up metabolic panel in 90 days?
-- Are dietary modifications or pharmacological interventions recommended?
-
-*Note: All patient identifiers were kept strictly on your local device.*`;
+      return JSON.stringify(structuredResult, null, 2);
     }
 
-    if (text.includes('Agreement') || text.includes('Consultant') || text.includes('Company') || text.includes('Non-Disclosure')) {
+    if (text.includes('Non-Disclosure') || text.includes('Agreement') || text.includes('Confidential') || text.includes('CONSULTING')) {
       return `### Contract Risk Review & Checklist
 
-1. **Parties & Consideration**:
-Reviewing bilateral obligations between parties. Retainer consideration confirmed.
+#### 1. Parties & Scope
+- **Parties**: Engagement agreement between **ORG_A** and **PERSON_A**.
+- **Effective Timeline**: Commencing on **DATE_1**.
 
-2. **Red Flag Clauses Identified**:
-- **Clause 3 (Non-Compete)**: Unusually broad geographic scope (Global) and extended term (36 months). Recommend narrowing to 12 months.
-- **Clause 4 (Indemnification)**: Uncapped liability on general breach without mutual negligence carveouts.
+#### 2. High-Risk Red Flag Clauses
+- **Clause 4 (Non-Compete Covenant)**: Unusually broad global geographic scope with an extended 36-month duration. Standard industry practice is 12 months limited to specific competitive jurisdictions.
+- **Clause 8 (Uncapped Indemnification)**: Unilateral indemnification obligation on **PERSON_A** without mutual negligence carveouts or reasonable dollar liability caps.
 
-3. **Actionable Checklist**:
-- Request mutual indemnification cap equal to 12 months of retainer fees paid.
-- Remove unilateral IP assignment of pre-existing intellectual property.`;
+#### 3. Actionable Checklist for PERSON_A
+1. Request mutual liability ceiling capped at total fees paid under **ID_1**.
+2. Narrow restrictive covenant duration from 36 months to 12 months.
+3. Carve out pre-existing intellectual property developed prior to **DATE_1**.`;
     }
 
-    if (text.includes('Notice') || text.includes('Payment') || text.includes('Account') || text.includes('Loan')) {
-      return `### Financial Notice Breakdown & Draft Dispute
+    if (text.includes('Notice') || text.includes('Payment') || text.includes('Account') || text.includes('IRS') || text.includes('Loan')) {
+      return `### Financial Notice Assessment & Action Plan
 
-1. **Statement Overview**:
-Notice regarding outstanding assessment on account reference.
+#### 1. Account Summary
+- **Organization**: **ORG_A**
+- **Reference Identification**: **ID_1**
+- **Notice Date**: **DATE_1**
 
-2. **Disputed Charges Identified**:
-- Disputed administrative audit surcharge of $1,250.00 requires ledger justification.
+#### 2. Disputed Items
+- Balance includes unauthorized collection surcharges and unverified administrative processing fees.
+- Statement fails to credit cleared remittance from **DATE_2**.
 
-3. **Draft Formal Response to Creditor**:
-"Dear Customer Service Department,
-I am writing to formally acknowledge receipt of notice regarding my commercial facility. I dispute the late surcharge levied on the prior billing cycle due to verified banking clearance delays. Please find my statement confirmation and provide an updated ledger balance."`;
+#### 3. Formal Dispute Letter Draft
+Dear Billing Department at **ORG_A**,
+
+I am writing on behalf of **PERSON_A** to formally dispute the balance stated under account reference **ID_1**. The ledger contains unauthorized surcharge fees not agreed to under our original terms. 
+
+Please provide an itemized audit ledger and remove late penalties incurred due to confirmed banking clearance delays.
+
+Sincerely,
+**PERSON_A**`;
     }
 
-    return `### Confidential Reply Draft
+    // Default reply drafter
+    return `### Executive Communication Draft
 
-"Hi,
-Thank you for providing the strategic update. I have reviewed the internal milestones and budget allocations.
-Let us proceed with the balanced timeline proposed, ensuring all team deliverables remain aligned.
+Hi,
 
-Best regards,"`;
+Thank you for providing the strategic update regarding **ORG_A**. I have reviewed the milestones and budget allocations.
+Let us proceed with the balanced timeline proposed for **DATE_1**, ensuring all team deliverables remain aligned.
+
+Best regards,
+**PERSON_A**`;
   }
 }
 
@@ -831,7 +995,7 @@ export const CASE_FILES = [
     title: 'Medical Lab Translator',
     category: 'Healthcare & Clinical Records',
     description: 'Translates dense hematology & metabolic laboratory findings into plain English with questions for your doctor.',
-    cloudTaskPrompt: 'Explain these clinical lab findings in clear, empathetic plain language for the patient. Highlight any flagged values and generate 3 specific, informed questions to ask the attending physician.',
+    cloudTaskPrompt: 'Explain these clinical lab findings in structured JSON format with fields needsAttention[{test,value,range,explanation}], normal[], questionsForDoctor[], and safetyNote stating this is not a diagnosis. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
     defaultInput: `METROPOLITAN GENERAL HEALTH SYSTEM
 CLINICAL LABORATORY SERVICES — CONFIDENTIAL PATIENT RECORD
 ================================================================================
@@ -870,7 +1034,7 @@ Direct laboratory inquiries: lab-results@metrohealth.example.com or secure porta
     title: 'Contract Red Flags',
     category: 'Legal Agreements & Offers',
     description: 'Scans non-disclosure and consulting agreements to isolate toxic terms, indefinite non-competes, and uncapped liabilities.',
-    cloudTaskPrompt: 'Analyze this consulting agreement against standard commercial norms. Flag high-risk clauses (such as unreasonable non-competes or uncapped liabilities) and generate an actionable checklist of counter-proposals.',
+    cloudTaskPrompt: 'Analyze this consulting agreement against standard commercial norms. Flag high-risk clauses (such as unreasonable non-competes or uncapped liabilities) and generate an actionable checklist of counter-proposals. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
     defaultInput: `CONSULTING SERVICES & INTELLECTUAL PROPERTY ASSIGNMENT AGREEMENT
 ================================================================================
 This Agreement is entered into as of November 12, 2026, by and between:
@@ -903,7 +1067,7 @@ Consultant: Julian Mercer`
     title: 'Money Letter',
     category: 'Finance, Banking & Taxes',
     description: 'Decodes aggressive collection demands and debt notices, auditing interest calculations and drafting a formal dispute.',
-    cloudTaskPrompt: 'Audit this financial notice. Explain the legal obligations in plain terms, identify any questionable or disputed surcharges, and draft a formal, legally grounded letter disputing unauthorized fees.',
+    cloudTaskPrompt: 'Audit this financial notice. Explain the legal obligations in plain terms, identify any questionable or disputed surcharges, and draft a formal, legally grounded letter disputing unauthorized fees. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
     defaultInput: `MERIDIAN PACIFIC FINANCIAL GROUP
 RECOVERY AND LOSS MITIGATION DIVISION
 100 Financial Plaza, Suite 1400, Chicago, IL 60606
@@ -936,7 +1100,7 @@ If you believe this calculation includes unauthorized surcharges or if you have 
     title: 'Reply Drafter',
     category: 'Executive Communications',
     description: 'Synthesizes sensitive internal email threads to compose diplomatically worded replies while shielding non-public disclosures.',
-    cloudTaskPrompt: 'Draft an executive, tactful reply to this confidential email that acknowledges the proposed financial terms while protecting proprietary restructuring timelines from premature external visibility.',
+    cloudTaskPrompt: 'Draft an executive, tactful reply to this confidential email that acknowledges the proposed financial terms while protecting proprietary restructuring timelines from premature external visibility. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
     defaultInput: `From: Elena Rostova <elena.rostova@horizonventures.example.com>
 To: Devon Sterling <devon.sterling@horizonventures.example.com>, Marcus Vance <m.vance@horizonventures.example.com>
 Date: Wed, Nov 18, 2026 at 6:42 PM
@@ -1301,7 +1465,246 @@ export function renderPouchModal(pouchItems, isOnline) {
 }
 
 // ==========================================
-// 10. ICON SYSTEM & HELPERS
+// 10. MARKDOWN & STRUCTURED CARD RENDERING
+// ==========================================
+
+export function sanitizeHtml(raw) {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function renderMedicalLabCards(data) {
+  const needsAttention = Array.isArray(data.needsAttention) ? data.needsAttention : [];
+  const normal = Array.isArray(data.normal) ? data.normal : [];
+  const questions = Array.isArray(data.questionsForDoctor) ? data.questionsForDoctor : [];
+  const safetyNote = data.safetyNote || 'This summary is for informational purposes only and is not a medical diagnosis.';
+
+  return `
+    <div class="space-y-3 font-sans">
+      <!-- 1. CLINICAL SAFETY DISCLAIMER (NOT A DIAGNOSIS) -->
+      <div class="p-3 bg-[#1F170E] border-2 border-amber-500/80 rounded-lg text-amber-200 text-xs shadow-md">
+        <div class="flex items-center space-x-2 font-bold text-amber-400 mb-1 text-[11px] uppercase tracking-wide">
+          <span class="text-base">⚠️</span>
+          <span>Important Clinical Safety Notice</span>
+        </div>
+        <p class="text-[11px] text-amber-100/90 leading-relaxed font-sans">
+          ${sanitizeHtml(safetyNote)}
+        </p>
+      </div>
+
+      <!-- 2. LAB FINDINGS NEEDING ATTENTION -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between border-b border-rose-900/60 pb-1">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-rose-400 flex items-center space-x-1.5 font-mono">
+            <span>🚨</span>
+            <span>Indicators Needing Attention (${needsAttention.length})</span>
+          </div>
+          <span class="text-[9px] text-gray-400 font-mono">Prioritize with Attending Physician</span>
+        </div>
+
+        <div class="grid grid-cols-1 gap-2">
+          ${needsAttention.map(item => `
+            <div class="p-2.5 bg-[#171113] border border-rose-800/70 rounded-lg space-y-1 shadow">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-white text-xs">${sanitizeHtml(item.test)}</span>
+                <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-rose-950 text-rose-300 border border-rose-700">
+                  ${sanitizeHtml(item.value)} [ELEVATED]
+                </span>
+              </div>
+              <div class="text-[10px] text-gray-400 font-mono">
+                Standard Range: <span class="text-gray-300">${sanitizeHtml(item.range)}</span>
+              </div>
+              <p class="text-[11px] text-gray-200 font-sans leading-relaxed pt-0.5">
+                ${sanitizeHtml(item.explanation)}
+              </p>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- 3. NORMAL FINDINGS -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between border-b border-emerald-900/60 pb-1">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center space-x-1.5 font-mono">
+            <span>✓</span>
+            <span>Normal & Reassuring Markers (${normal.length})</span>
+          </div>
+          <span class="text-[9px] text-emerald-500/80 font-mono">Within standard thresholds</span>
+        </div>
+
+        <div class="flex flex-wrap gap-1.5 pt-1">
+          ${normal.map(n => `
+            <span class="px-2 py-1 rounded bg-[#0D1814] border border-emerald-800/80 text-[10px] text-emerald-200 font-mono">
+              ✓ ${sanitizeHtml(n)}
+            </span>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- 4. QUESTIONS FOR YOUR PHYSICIAN -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between border-b border-sky-900/60 pb-1">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-sky-400 flex items-center space-x-1.5 font-mono">
+            <span>💬</span>
+            <span>Prepared Questions for Your Doctor (${questions.length})</span>
+          </div>
+          <span class="text-[9px] text-sky-400/80 font-mono">Take to your next visit</span>
+        </div>
+
+        <div class="space-y-1 pt-0.5">
+          ${questions.map((q, idx) => `
+            <div class="p-2 bg-[#0E1522] border border-sky-800/60 rounded text-[11px] text-gray-200 font-sans flex items-start space-x-2">
+              <span class="font-mono font-bold text-sky-400 shrink-0">${idx + 1}.</span>
+              <span class="leading-relaxed">${sanitizeHtml(q)}</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function formatInlineMarkdown(text) {
+  let formatted = sanitizeHtml(text);
+  formatted = formatted.replace(/\*\*(.+?)\*\*/g, '<strong class="text-amber-200 font-bold">$1</strong>');
+  formatted = formatted.replace(/(?<!\*)\*(?!\*)([^*]+?)(?<!\*)\*(?!\*)/g, '<em class="text-gray-300 italic">$1</em>');
+  formatted = formatted.replace(/`([^`]+)`/g, '<code class="bg-[#181E29] border border-gray-700 px-1 py-0.5 rounded text-[11px] text-amber-300 font-mono">$1</code>');
+  return formatted;
+}
+
+export function renderSafeMarkdown(markdown) {
+  const lines = markdown.split('\n');
+  const htmlParts = [];
+  let inUl = false;
+  let inOl = false;
+
+  const closeLists = () => {
+    if (inUl) { htmlParts.push('</ul>'); inUl = false; }
+    if (inOl) { htmlParts.push('</ol>'); inOl = false; }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const line = rawLine.trim();
+
+    if (!line) {
+      closeLists();
+      continue;
+    }
+
+    if (line.startsWith('#### ')) {
+      closeLists();
+      const content = formatInlineMarkdown(line.slice(5));
+      htmlParts.push(`<h4 class="text-xs font-bold font-mono text-gray-200 mt-2 mb-1 uppercase tracking-wide">${content}</h4>`);
+      continue;
+    }
+    if (line.startsWith('### ')) {
+      closeLists();
+      const content = formatInlineMarkdown(line.slice(4));
+      htmlParts.push(`<h3 class="text-xs font-bold font-serif text-amber-300 mt-3 mb-1 border-b border-gray-700/60 pb-1 tracking-wide">${content}</h3>`);
+      continue;
+    }
+    if (line.startsWith('## ')) {
+      closeLists();
+      const content = formatInlineMarkdown(line.slice(3));
+      htmlParts.push(`<h2 class="text-sm font-bold font-serif text-amber-400 mt-3.5 mb-1.5 border-b border-gray-700 pb-1">${content}</h2>`);
+      continue;
+    }
+    if (line.startsWith('# ')) {
+      closeLists();
+      const content = formatInlineMarkdown(line.slice(2));
+      htmlParts.push(`<h1 class="text-base font-black font-serif text-amber-400 mt-4 mb-2">${content}</h1>`);
+      continue;
+    }
+
+    if (/^[-*]\s+/.test(line)) {
+      if (inOl) { htmlParts.push('</ol>'); inOl = false; }
+      if (!inUl) {
+        htmlParts.push('<ul class="space-y-1 my-1.5 list-disc list-inside text-gray-200 text-xs font-sans">');
+        inUl = true;
+      }
+      const itemText = line.replace(/^[-*]\s+/, '');
+      htmlParts.push(`<li>${formatInlineMarkdown(itemText)}</li>`);
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(line)) {
+      if (inUl) { htmlParts.push('</ul>'); inUl = false; }
+      if (!inOl) {
+        htmlParts.push('<ol class="space-y-1 my-1.5 list-decimal list-inside text-gray-200 text-xs font-sans">');
+        inOl = true;
+      }
+      const itemText = line.replace(/^\d+\.\s+/, '');
+      htmlParts.push(`<li>${formatInlineMarkdown(itemText)}</li>`);
+      continue;
+    }
+
+    if (line.startsWith('>')) {
+      closeLists();
+      const quoteText = line.replace(/^>\s*/, '');
+      htmlParts.push(`<blockquote class="border-l-2 border-amber-500/80 pl-2.5 my-2 text-gray-300 italic text-xs font-sans">${formatInlineMarkdown(quoteText)}</blockquote>`);
+      continue;
+    }
+
+    closeLists();
+    htmlParts.push(`<p class="text-xs text-gray-200 font-sans my-1 leading-relaxed">${formatInlineMarkdown(line)}</p>`);
+  }
+
+  closeLists();
+  return htmlParts.join('\n');
+}
+
+export function renderUnsealedOutput(rawText, caseId, unsealResult) {
+  if (!rawText || !rawText.trim()) {
+    return '<span class="text-gray-500 italic">No output received.</span>';
+  }
+
+  let htmlPrefix = '';
+
+  if (unsealResult && unsealResult.hasGenericStandIns) {
+    const standIns = unsealResult.genericStandInsFound.join(', ');
+    htmlPrefix = `
+      <div class="mb-3 p-2.5 bg-amber-950/90 border-2 border-amber-500 rounded-lg text-amber-200 font-mono text-xs space-y-1 shadow">
+        <div class="flex items-center space-x-1.5 font-bold text-amber-400">
+          <span class="text-base">⚠️</span>
+          <span>Model Generic Stand-in Warning</span>
+        </div>
+        <div class="text-[11px] text-gray-300 font-sans leading-relaxed">
+          The cloud response contains generic stand-in token(s) <span class="bg-amber-400 text-black px-1 rounded font-bold">${sanitizeHtml(standIns)}</span> instead of reproducing exact placeholder codenames. Codenames should be faithfully preserved by the model.
+        </div>
+      </div>
+    `;
+  }
+
+  const trimmed = rawText.trim();
+  let jsonString = '';
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    jsonString = trimmed;
+  } else {
+    const match = trimmed.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/);
+    if (match) {
+      jsonString = match[1];
+    }
+  }
+
+  if (jsonString) {
+    try {
+      const parsed = JSON.parse(jsonString);
+      if (parsed && (parsed.needsAttention || parsed.normal || parsed.questionsForDoctor || parsed.safetyNote)) {
+        return htmlPrefix + renderMedicalLabCards(parsed);
+      }
+    } catch {}
+  }
+
+  return htmlPrefix + renderSafeMarkdown(rawText);
+}
+
+// ==========================================
+// 11. ICON SYSTEM & HELPERS
 // ==========================================
 
 const ICONS = {
@@ -1339,6 +1742,7 @@ class VeilApp {
     this.holdTimer = null;
     this.cloudResponse = '';
     this.unsealedResponse = '';
+    this.unsealResult = null;
     this.activeReceipt = null;
     this.currentBrainMeter = 100;
 
@@ -1387,6 +1791,7 @@ class VeilApp {
     this.maskedText = '';
     this.cloudResponse = '';
     this.unsealedResponse = '';
+    this.unsealResult = null;
     this.activeReceipt = null;
     this.currentBrainMeter = 100;
     this.runOnDeviceScan();
@@ -1432,6 +1837,19 @@ class VeilApp {
     this.render();
   }
 
+  removeSpansByIndices(indices) {
+    const sorted = [...indices].sort((a, b) => b - a);
+    for (const idx of sorted) {
+      const removed = this.spans.splice(idx, 1)[0];
+      if (removed) {
+        this.unmaskedSpans.push(removed);
+      }
+    }
+    sound.playSealCrack();
+    this.recomputeMask();
+    this.render();
+  }
+
   restoreSpan(index) {
     const restored = this.unmaskedSpans.splice(index, 1)[0];
     if (restored) {
@@ -1439,6 +1857,21 @@ class VeilApp {
       this.approvedTokens.delete(restored.text);
       sound.playSealCrack();
     }
+    this.recomputeMask();
+    this.render();
+  }
+
+  restoreSpansByIndices(indices) {
+    const sorted = [...indices].sort((a, b) => b - a);
+    for (const idx of sorted) {
+      const restored = this.unmaskedSpans.splice(idx, 1)[0];
+      if (restored) {
+        this.spans.push(restored);
+        this.approvedTokens.delete(restored.text);
+      }
+    }
+    this.spans.sort((a, b) => a.start - b.start);
+    sound.playSealCrack();
     this.recomputeMask();
     this.render();
   }
@@ -1689,8 +2122,9 @@ Amount Due: $1,420.00 USD`;
     }
 
     const unsealStart = Date.now();
-    const unsealRes = unsealResponse(this.cloudResponse, this.vault);
+    const unsealRes = unsealResponse(this.cloudResponse, this.vault, auditedPayload.sanitizedText);
     receiptBuilder.recordStep('On-Device Unseal & Verify', 'DEVICE', Date.now() - unsealStart, this.cloudResponse.length, unsealRes.unsealedText.length);
+    this.unsealResult = unsealRes;
     this.unsealedResponse = unsealRes.unsealedText;
 
     receiptBuilder.setMaskStats(this.vault.size(), auditedPayload.charsSent, this.currentRawText.length);
@@ -1894,29 +2328,54 @@ Amount Due: $1,420.00 USD`;
                       <button id="btn-restore-all-masks" class="text-[9px] text-amber-900 font-bold hover:underline cursor-pointer">🔄 Restore All</button>
                     </div>
                     <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
-                      ${
-                        this.spans.length === 0
-                          ? '<span class="text-gray-500 italic text-[10px]">No sensitive entities detected.</span>'
-                          : this.spans.map((s, idx) => `
-                            <button class="wax-seal-chip hover:opacity-80 transition cursor-pointer" data-span-index="${idx}" title="Click to unmask this entity">
-                              <span>🛡️ ${s.codename || s.type}</span>
-                              <span class="text-[8px] opacity-80">(${s.text})</span>
-                              <span class="text-[8px] ml-0.5">✕</span>
-                            </button>
-                          `).join('')
-                      }
+                      ${(() => {
+                        if (this.spans.length === 0) {
+                          return '<span class="text-gray-500 italic text-[10px]">No sensitive entities detected.</span>';
+                        }
+                        const entityGroups = new Map();
+                        this.spans.forEach((s, idx) => {
+                          const key = s.text.toLowerCase();
+                          if (!entityGroups.has(key)) {
+                            entityGroups.set(key, { span: s, count: 1, indices: [idx] });
+                          } else {
+                            const g = entityGroups.get(key);
+                            g.count++;
+                            g.indices.push(idx);
+                          }
+                        });
+                        return Array.from(entityGroups.values()).map(g => `
+                          <button class="wax-seal-chip hover:opacity-80 transition cursor-pointer" data-span-indices="${g.indices.join(',')}" title="Click to unmask this entity">
+                            <span>🛡️ ${g.span.codename || g.span.type}</span>
+                            <span class="text-[8px] opacity-80">(${g.span.text}${g.count > 1 ? ` ×${g.count}` : ''})</span>
+                            <span class="text-[8px] ml-0.5">✕</span>
+                          </button>
+                        `).join('');
+                      })()}
                     </div>
 
                     ${this.unmaskedSpans.length > 0 ? `
                       <div class="mt-2 pt-1.5 border-t border-gray-400/60">
                         <div class="text-[9px] text-gray-700 font-bold mb-1">Unmasked Entities (Click to re-shield):</div>
                         <div class="flex flex-wrap gap-1 max-h-14 overflow-y-auto">
-                          ${this.unmaskedSpans.map((s, idx) => `
-                            <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[9px] transition cursor-pointer flex items-center space-x-1" data-restore-index="${idx}" title="Click to put this back into the vault">
-                              <span>+ Re-shield:</span>
-                              <span class="font-bold">${s.text}</span>
-                            </button>
-                          `).join('')}
+                          ${(() => {
+                            const unmaskedGroups = new Map();
+                            this.unmaskedSpans.forEach((s, idx) => {
+                              const key = s.text.toLowerCase();
+                              if (!unmaskedGroups.has(key)) {
+                                unmaskedGroups.set(key, { span: s, count: 1, indices: [idx] });
+                              } else {
+                                const g = unmaskedGroups.get(key);
+                                g.count++;
+                                g.indices.push(idx);
+                              }
+                            });
+                            return Array.from(unmaskedGroups.values()).map(g => `
+                              <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[9px] transition cursor-pointer flex items-center space-x-1" data-restore-indices="${g.indices.join(',')}" title="Click to put this back into the vault">
+                                <span>+ Re-shield:</span>
+                                <span class="font-bold">${g.span.text}${g.count > 1 ? ` ×${g.count}` : ''}</span>
+                              </button>
+                            `).join('');
+                          })()}
                         </div>
                       </div>
                     ` : ''}
@@ -2030,7 +2489,6 @@ Amount Due: $1,420.00 USD`;
               <span class="text-[9px] ${gatePassed ? 'text-gray-400' : 'text-amber-400 font-bold'} font-mono mt-1 text-center leading-tight">
                 ${gatePassed ? 'Hold 0.5s to Authorize<br/>(or double-click to stamp)' : 'Resolve flagged items<br/>to unlock release'}
               </span>
-              <div class="text-[8px] text-gray-500 font-mono mt-1">AuditedPayload Token Required</div>
             </div>
           </section>
 
@@ -2052,7 +2510,7 @@ Amount Due: $1,420.00 USD`;
                 <div class="flex justify-between items-center text-[10px] font-mono text-gray-400 mb-1 shrink-0">
                   <span>WHAT LEAVES THE DEVICE (Sanitized Document Only):</span>
                   ${gatePassed ? `
-                    <span class="text-emerald-400 font-bold text-[10px]">✓ Gate Cleared: ${this.vault.size()} Secrets Shielded (0 Leaks)</span>
+                    <span class="text-emerald-400 font-bold text-[10px]">✓ Gate Cleared: ${this.vault.size()} masked, 0 flagged for review</span>
                   ` : `
                     <span class="text-amber-400 font-bold text-[10px]">⚠️ ${unreviewedCount} item(s) need review</span>
                   `}
@@ -2065,11 +2523,16 @@ Amount Due: $1,420.00 USD`;
               <!-- UNSEALED REASONING SYNTHESIS / ANSWER (INNER SCROLLABLE PANEL 2) -->
               <div class="flex flex-col flex-1 min-h-0">
                 <div class="flex justify-between items-center text-[10px] font-mono text-amber-300 mb-1 shrink-0">
-                  <span>UNSEALED FINAL SYNTHESIS (Real Values Restored Locally):</span>
+                  <span class="flex items-center space-x-1">
+                    <span>${this.unsealResult?.hasGenericStandIns ? '⚠️' : '🛡️'}</span>
+                    <span class="font-bold">${this.unsealResult?.hasGenericStandIns ? 'STAND-IN WARNING' : 'UNSEALED FINAL SYNTHESIS'}</span>
+                    <span class="text-gray-400 font-normal">(${this.unsealResult?.hasGenericStandIns ? 'Generic words detected' : 'Real Values Restored Locally'}):</span>
+                  </span>
                   <span class="text-gray-400 text-[9px]">Wax Seals Cracked On-Device</span>
                 </div>
-                <div id="oracle-streaming-content" class="flex-1 min-h-0 w-full bg-[#0D1117] text-white font-mono text-xs p-3 rounded border border-gray-700 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text">
-                  ${this.unsealedResponse || this.cloudResponse || `
+                <div id="oracle-streaming-content" class="flex-1 min-h-0 w-full bg-[#0D1117] text-white text-xs p-3 rounded border border-gray-700 overflow-y-auto leading-relaxed select-text">
+                  ${(this.unsealedResponse || this.cloudResponse) ? 
+                    renderUnsealedOutput(this.unsealedResponse || this.cloudResponse, currentCase.id, this.unsealResult) : `
                     <div class="p-2.5 bg-[#121620] border border-gray-700/80 rounded space-y-2 font-sans">
                       <div class="flex items-center justify-between border-b border-gray-700/60 pb-1.5">
                         <div class="flex items-center space-x-1.5 text-gray-200 font-bold text-xs">
@@ -2198,16 +2661,30 @@ Amount Due: $1,420.00 USD`;
     // Vault chips click
     document.querySelectorAll('.wax-seal-chip').forEach(btn => {
       btn.addEventListener('click', e => {
-        const idx = parseInt(e.currentTarget.getAttribute('data-span-index') || '-1', 10);
-        if (idx >= 0) this.removeSpan(idx);
+        const el = e.currentTarget;
+        const indicesAttr = el.getAttribute('data-span-indices');
+        if (indicesAttr) {
+          const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
+          this.removeSpansByIndices(indices);
+        } else {
+          const idx = parseInt(el.getAttribute('data-span-index') || '-1', 10);
+          if (idx >= 0) this.removeSpan(idx);
+        }
       });
     });
 
     // Re-shield unmasked items
-    document.querySelectorAll('[data-restore-index]').forEach(btn => {
+    document.querySelectorAll('[data-restore-indices], [data-restore-index]').forEach(btn => {
       btn.addEventListener('click', e => {
-        const idx = parseInt(e.currentTarget.getAttribute('data-restore-index') || '-1', 10);
-        if (idx >= 0) this.restoreSpan(idx);
+        const el = e.currentTarget;
+        const indicesAttr = el.getAttribute('data-restore-indices');
+        if (indicesAttr) {
+          const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
+          this.restoreSpansByIndices(indices);
+        } else {
+          const idx = parseInt(el.getAttribute('data-restore-index') || '-1', 10);
+          if (idx >= 0) this.restoreSpan(idx);
+        }
       });
     });
 
