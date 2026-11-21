@@ -67,6 +67,12 @@ export function renderReceiptHTML(receipt: BorderReceipt): string {
           <span class="text-gray-600">Gate Audit Outcome:</span>
           <span class="font-bold ${receipt.outcome === 'SUCCESS' ? 'text-emerald-700' : 'text-[#B3261E]'}">${receipt.outcome}</span>
         </div>
+        ${receipt.approvedTokens && receipt.approvedTokens.length > 0 ? `
+        <div class="flex justify-between items-start text-amber-900 bg-amber-50 p-1.5 rounded border border-amber-200 mt-1">
+          <span class="text-amber-800 font-bold">Approved Allowances:</span>
+          <span class="font-mono text-right max-w-[140px] truncate" title="${receipt.approvedTokens.join(', ')}">${receipt.approvedTokens.join(', ')}</span>
+        </div>
+        ` : ''}
       </div>
 
       <!-- Closing Motto Line -->

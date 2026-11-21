@@ -39,6 +39,7 @@ class VeilApp {
   private currentRawText = '';
   private vault = new LocalVault();
   private spans: SensitiveSpan[] = [];
+  private activeMaskSpans: SensitiveSpan[] = [];
   private unmaskedSpans: SensitiveSpan[] = [];
   private activeDial: SensitivityDial = 'Strict';
   private viewMode: 'dossier' | 'raw' = 'dossier';
@@ -118,7 +119,7 @@ class VeilApp {
     this.render();
 
     const result = await brain.scanEntitiesOnDevice(this.currentRawText);
-    this.spans = result.spans;
+    this.spans = deduplicateAndMergeSpans(result.spans, this.currentRawText);
     this.unmaskedSpans = [];
 
     this.recomputeMask();
@@ -129,11 +130,23 @@ class VeilApp {
   }
 
   private recomputeMask() {
+    const filtered = filterSpansByDial(this.spans, this.activeDial);
+    this.activeMaskSpans = deduplicateAndMergeSpans(filtered, this.currentRawText);
+
     this.vault.clear();
-    const maskResult = maskText(this.currentRawText, this.spans, this.vault, this.activeDial);
+    const maskResult = maskText(this.currentRawText, this.activeMaskSpans, this.vault, this.activeDial);
     this.maskedText = maskResult.maskedText;
     this.sensitivityLevel = maskResult.sensitivityLevel;
     this.residualRiskNote = maskResult.residualRiskNote;
+
+    // Filter unmaskedSpans: an unmasked entity must NOT be present in activeMaskSpans
+    this.unmaskedSpans = this.unmaskedSpans.filter(u => {
+      const uText = u.text.trim().toLowerCase();
+      return !this.activeMaskSpans.some(m => {
+        const mText = m.text.trim().toLowerCase();
+        return mText === uText || mText.includes(uText) || (u.start >= m.start && u.end <= m.end);
+      });
+    });
 
     const currentCase = CASE_FILES[this.activeCaseIndex];
     this.currentAudit = auditOutboundPayload(
@@ -144,53 +157,77 @@ class VeilApp {
     );
   }
 
-  private removeSpan(index: number) {
-    const removed = this.spans.splice(index, 1)[0];
-    if (removed) {
-      this.unmaskedSpans.push(removed);
-      sound.playSealCrack();
-    }
-    this.recomputeMask();
-    this.render();
-  }
+  private unmaskEntityText(text: string) {
+    const lower = text.toLowerCase().trim();
+    const removed: SensitiveSpan[] = [];
+    this.spans = this.spans.filter(s => {
+      const sLower = s.text.toLowerCase().trim();
+      if (sLower === lower || sLower.includes(lower) || lower.includes(sLower)) {
+        removed.push(s);
+        return false;
+      }
+      return true;
+    });
 
-  private removeSpansByIndices(indices: number[]) {
-    const sorted = [...indices].sort((a, b) => b - a);
-    for (const idx of sorted) {
-      const removed = this.spans.splice(idx, 1)[0];
-      if (removed) {
-        this.unmaskedSpans.push(removed);
+    for (const r of removed) {
+      if (!this.unmaskedSpans.some(u => u.text.toLowerCase().trim() === r.text.toLowerCase().trim())) {
+        this.unmaskedSpans.push(r);
       }
     }
+
     sound.playSealCrack();
     this.recomputeMask();
     this.render();
   }
 
-  private restoreSpan(index: number) {
-    const restored = this.unmaskedSpans.splice(index, 1)[0];
-    if (restored) {
-      this.spans.push(restored);
-      this.approvedTokens.delete(restored.text);
-      sound.playSealCrack();
-    }
-    this.recomputeMask();
-    this.render();
-  }
-
-  private restoreSpansByIndices(indices: number[]) {
-    const sorted = [...indices].sort((a, b) => b - a);
-    for (const idx of sorted) {
-      const restored = this.unmaskedSpans.splice(idx, 1)[0];
-      if (restored) {
-        this.spans.push(restored);
-        this.approvedTokens.delete(restored.text);
+  private reshieldEntityText(text: string) {
+    const lower = text.toLowerCase().trim();
+    const restored: SensitiveSpan[] = [];
+    this.unmaskedSpans = this.unmaskedSpans.filter(u => {
+      const uLower = u.text.toLowerCase().trim();
+      if (uLower === lower || uLower.includes(lower) || lower.includes(uLower)) {
+        restored.push(u);
+        return false;
       }
+      return true;
+    });
+
+    for (const r of restored) {
+      this.spans.push(r);
+      this.approvedTokens.delete(r.text);
     }
     this.spans.sort((a, b) => a.start - b.start);
     sound.playSealCrack();
     this.recomputeMask();
     this.render();
+  }
+
+  private removeSpan(index: number) {
+    const span = this.activeMaskSpans[index] || this.spans[index];
+    if (span) {
+      this.unmaskEntityText(span.text);
+    }
+  }
+
+  private removeSpansByIndices(indices: number[]) {
+    for (const idx of indices) {
+      const span = this.activeMaskSpans[idx] || this.spans[idx];
+      if (span) this.unmaskEntityText(span.text);
+    }
+  }
+
+  private restoreSpan(index: number) {
+    const restored = this.unmaskedSpans[index];
+    if (restored) {
+      this.reshieldEntityText(restored.text);
+    }
+  }
+
+  private restoreSpansByIndices(indices: number[]) {
+    for (const idx of indices) {
+      const restored = this.unmaskedSpans[idx];
+      if (restored) this.reshieldEntityText(restored.text);
+    }
   }
 
   private shieldFlaggedToken(token: string, type: any = 'ID') {
@@ -237,25 +274,21 @@ class VeilApp {
   }
 
   private renderDossierHTML(): string {
-    if (!this.spans || this.spans.length === 0) {
+    const activeSpans = this.activeMaskSpans || [];
+    if (activeSpans.length === 0) {
       return this.escapeHtml(this.currentRawText);
     }
-
-    const filtered = filterSpansByDial(this.spans, this.activeDial);
-    const sorted = deduplicateAndMergeSpans(filtered);
 
     let html = '';
     let lastIndex = 0;
 
-    for (let i = 0; i < sorted.length; i++) {
-      const span = sorted[i];
+    for (let i = 0; i < activeSpans.length; i++) {
+      const span = activeSpans[i];
       if (span.start > lastIndex) {
         html += this.escapeHtml(this.currentRawText.slice(lastIndex, span.start));
       }
 
-      const origIdx = this.spans.findIndex(s => s.start === span.start && s.end === span.end);
-
-      html += `<mark class="inline-redaction-seal" data-span-index="${origIdx}" title="Shielded in local vault (${this.escapeHtml(span.text)}). Click to unmask.">`
+      html += `<mark class="inline-redaction-seal" data-entity-text="${this.escapeHtml(span.text)}" data-active-span-index="${i}" title="Shielded in local vault (${this.escapeHtml(span.text)}). Click to unmask.">`
         + `<span class="seal-pip"></span>`
         + `<span class="redacted-bar">████</span>`
         + `<span>${span.codename || span.type}</span>`
@@ -383,6 +416,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
     const receiptBuilder = new ReceiptBuilder(currentCase.id);
     receiptBuilder.setRoute(route.route);
+    receiptBuilder.setApprovedTokens(Array.from(this.approvedTokens));
 
     // 1. Record Scan step (honest label: "On-device model scan" only if Prompt API available, else "Rules scan")
     const scanLabel = this.brainStatus?.onDeviceAvailable ? 'On-device model scan' : 'Rules scan';
@@ -677,12 +711,12 @@ Notice: Insurance claim pending authorization with BCBS.`;
                       ${this.vault.size()} Secrets Shielded
                     </span>
                     <span class="text-[9px] text-gray-600 truncate max-w-[140px]">
-                      (${this.spans.slice(0, 3).map(s => s.text).join(', ')}${this.spans.length > 3 ? '...' : ''})
+                      (${this.activeMaskSpans.slice(0, 3).map(s => s.text).join(', ')}${this.activeMaskSpans.length > 3 ? '...' : ''})
                     </span>
                   </div>
                   <div class="flex items-center space-x-1.5 shrink-0">
                     <button id="btn-toggle-chips" class="text-[9px] bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold px-2 py-0.5 rounded border border-gray-400 transition cursor-pointer">
-                      ${this.chipsExpanded ? '▲ Collapse Chips' : `▼ Show Chips (${this.spans.length})`}
+                      ${this.chipsExpanded ? '▲ Collapse Chips' : `▼ Show Chips (${this.activeMaskSpans.length})`}
                     </button>
                   </div>
                 </div>
@@ -695,22 +729,21 @@ Notice: Insurance claim pending authorization with BCBS.`;
                     </div>
                     <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
                       ${(() => {
-                        if (this.spans.length === 0) {
+                        if (this.activeMaskSpans.length === 0) {
                           return '<span class="text-gray-500 italic text-[10px]">No sensitive entities detected.</span>';
                         }
-                        const entityGroups = new Map<string, { span: SensitiveSpan; count: number; indices: number[] }>();
-                        this.spans.forEach((s, idx) => {
-                          const key = s.text.toLowerCase();
+                        const entityGroups = new Map<string, { span: SensitiveSpan; count: number }>();
+                        this.activeMaskSpans.forEach(s => {
+                          const key = s.text.toLowerCase().trim();
                           if (!entityGroups.has(key)) {
-                            entityGroups.set(key, { span: s, count: 1, indices: [idx] });
+                            entityGroups.set(key, { span: s, count: 1 });
                           } else {
                             const g = entityGroups.get(key)!;
                             g.count++;
-                            g.indices.push(idx);
                           }
                         });
                         return Array.from(entityGroups.values()).map(g => `
-                          <button class="wax-seal-chip hover:opacity-80 transition cursor-pointer" data-span-indices="${g.indices.join(',')}" title="Click to unmask this entity">
+                          <button class="wax-seal-chip hover:opacity-80 transition cursor-pointer" data-entity-text="${this.escapeHtml(g.span.text)}" title="Click to unmask this entity">
                             <span>🛡️ ${g.span.codename || g.span.type}</span>
                             <span class="text-[8px] opacity-80">(${g.span.text}${g.count > 1 ? ` ×${g.count}` : ''})</span>
                             <span class="text-[8px] ml-0.5">✕</span>
@@ -724,19 +757,18 @@ Notice: Insurance claim pending authorization with BCBS.`;
                         <div class="text-[9px] text-gray-700 font-bold mb-1">Unmasked Entities (Click to re-shield):</div>
                         <div class="flex flex-wrap gap-1 max-h-14 overflow-y-auto">
                           ${(() => {
-                            const unmaskedGroups = new Map<string, { span: SensitiveSpan; count: number; indices: number[] }>();
-                            this.unmaskedSpans.forEach((s, idx) => {
-                              const key = s.text.toLowerCase();
+                            const unmaskedGroups = new Map<string, { span: SensitiveSpan; count: number }>();
+                            this.unmaskedSpans.forEach(s => {
+                              const key = s.text.toLowerCase().trim();
                               if (!unmaskedGroups.has(key)) {
-                                unmaskedGroups.set(key, { span: s, count: 1, indices: [idx] });
+                                unmaskedGroups.set(key, { span: s, count: 1 });
                               } else {
                                 const g = unmaskedGroups.get(key)!;
                                 g.count++;
-                                g.indices.push(idx);
                               }
                             });
                             return Array.from(unmaskedGroups.values()).map(g => `
-                              <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[9px] transition cursor-pointer flex items-center space-x-1" data-restore-indices="${g.indices.join(',')}" title="Click to put this back into the vault">
+                              <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[9px] transition cursor-pointer flex items-center space-x-1" data-restore-text="${this.escapeHtml(g.span.text)}" title="Click to put this back into the vault">
                                 <span>+ Re-shield:</span>
                                 <span class="font-bold">${g.span.text}${g.count > 1 ? ` ×${g.count}` : ''}</span>
                               </button>
@@ -1036,8 +1068,13 @@ Notice: Insurance claim pending authorization with BCBS.`;
     document.querySelectorAll('.inline-redaction-seal').forEach(seal => {
       seal.addEventListener('click', e => {
         e.stopPropagation();
-        const idx = parseInt(seal.getAttribute('data-span-index') || '-1', 10);
-        if (idx >= 0) this.removeSpan(idx);
+        const text = seal.getAttribute('data-entity-text');
+        if (text) {
+          this.unmaskEntityText(text);
+        } else {
+          const idx = parseInt(seal.getAttribute('data-active-span-index') || seal.getAttribute('data-span-index') || '-1', 10);
+          if (idx >= 0) this.removeSpan(idx);
+        }
       });
     });
 
@@ -1045,28 +1082,38 @@ Notice: Insurance claim pending authorization with BCBS.`;
     document.querySelectorAll('.wax-seal-chip').forEach(btn => {
       btn.addEventListener('click', e => {
         const el = e.currentTarget as HTMLElement;
-        const indicesAttr = el.getAttribute('data-span-indices');
-        if (indicesAttr) {
-          const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
-          this.removeSpansByIndices(indices);
+        const text = el.getAttribute('data-entity-text');
+        if (text) {
+          this.unmaskEntityText(text);
         } else {
-          const idx = parseInt(el.getAttribute('data-span-index') || '-1', 10);
-          if (idx >= 0) this.removeSpan(idx);
+          const indicesAttr = el.getAttribute('data-span-indices');
+          if (indicesAttr) {
+            const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
+            this.removeSpansByIndices(indices);
+          } else {
+            const idx = parseInt(el.getAttribute('data-span-index') || '-1', 10);
+            if (idx >= 0) this.removeSpan(idx);
+          }
         }
       });
     });
 
     // Re-shield unmasked items
-    document.querySelectorAll('[data-restore-indices], [data-restore-index]').forEach(btn => {
+    document.querySelectorAll('[data-restore-text], [data-restore-indices], [data-restore-index]').forEach(btn => {
       btn.addEventListener('click', e => {
         const el = e.currentTarget as HTMLElement;
-        const indicesAttr = el.getAttribute('data-restore-indices');
-        if (indicesAttr) {
-          const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
-          this.restoreSpansByIndices(indices);
+        const text = el.getAttribute('data-restore-text');
+        if (text) {
+          this.reshieldEntityText(text);
         } else {
-          const idx = parseInt(el.getAttribute('data-restore-index') || '-1', 10);
-          if (idx >= 0) this.restoreSpan(idx);
+          const indicesAttr = el.getAttribute('data-restore-indices');
+          if (indicesAttr) {
+            const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
+            this.restoreSpansByIndices(indices);
+          } else {
+            const idx = parseInt(el.getAttribute('data-restore-index') || '-1', 10);
+            if (idx >= 0) this.restoreSpan(idx);
+          }
         }
       });
     });

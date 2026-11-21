@@ -146,6 +146,7 @@ test('Property 6: Receipt Integrity — step totals and brain metrics match aggr
 test('Property 7: Customs Gate Independent Audit — flags dates, birth/age, names, IDs, phones, emails, URLs, addresses', () => {
   const sampleLines = [
     { text: 'Patient visit on 18 April 1982 for evaluation.', expectedSecret: '18 April 1982', type: 'DATE' as const },
+    { text: 'Patient was born on the eighteenth of April, nineteen eighty-two.', expectedSecret: 'the eighteenth of April, nineteen eighty-two', type: 'DATE' as const },
     { text: 'Patient was born on 18 April 1982.', expectedSecret: '18 April 1982', type: 'DATE' as const },
     { text: 'Follow-up scheduled on April 18, 1982.', expectedSecret: 'April 18, 1982', type: 'DATE' as const },
     { text: 'Patient record with DOB: 04/18/1982.', expectedSecret: '04/18/1982', type: 'DATE' as const },
@@ -155,6 +156,7 @@ test('Property 7: Customs Gate Independent Audit — flags dates, birth/age, nam
     { text: 'Account balance ID 94821049282.', expectedSecret: '94821049282', type: 'ID' as const },
     { text: 'Contact patient at eleanor.vance@gmail.com.', expectedSecret: 'eleanor.vance@gmail.com', type: 'EMAIL' as const },
     { text: 'Call patient at (555) 234-8901.', expectedSecret: '(555) 234-8901', type: 'PHONE' as const },
+    { text: 'Home address 14 MG Road.', expectedSecret: '14 MG Road', type: 'ADDRESS' as const },
     { text: 'Home address 742 Evergreen Terrace.', expectedSecret: '742 Evergreen Terrace', type: 'ADDRESS' as const }
   ];
 
@@ -185,6 +187,15 @@ test('Property 7: Customs Gate Independent Audit — flags dates, birth/age, nam
       `After Shield, payload must not contain "${sample.expectedSecret}"`
     );
   }
+
+  // Verify that hyphenated clinical vocabulary such as "out-of-range" is NEVER flagged
+  const clinicalText = 'Fasting blood glucose is out-of-range: 138 mg/dL. Follow-up recommended for high-risk flags.';
+  const vaultClean = new LocalVault();
+  const clinicalAudit = auditOutboundPayload(clinicalText, 'Clinical evaluation', vaultClean);
+  const flaggedOutOfRange = clinicalAudit.itemsNeedingReview.some(
+    item => item.token.toLowerCase() === 'out-of-range' || item.token.toLowerCase() === 'high-risk' || item.token.toLowerCase() === 'follow-up'
+  );
+  assert.strictEqual(flaggedOutOfRange, false, '"out-of-range" must never be flagged as an ID or leak');
 });
 
 test('Property 8: Vocabulary Blocklist Guard — generic lab terms are never classified as entities', () => {
@@ -207,23 +218,34 @@ test('Property 8: Vocabulary Blocklist Guard — generic lab terms are never cla
   }
 });
 
-test('Property 9: Approved Tokens Invariant — human-in-the-loop approval allows clearance', () => {
+test('Property 9: Approved Tokens Invariant — human-in-the-loop approval allows clearance and is recorded in receipt', () => {
   const vault = new LocalVault();
-  const textWithOrg = 'Hospital Facility: Metro Health North in Manhattan';
+  const textWithAddress = 'Patient residential address is 14 MG Road in Bangalore.';
   // Initially flagged
-  const initialAudit = auditOutboundPayload(textWithOrg, 'Check', vault);
+  const initialAudit = auditOutboundPayload(textWithAddress, 'Check', vault);
   assert.strictEqual(initialAudit.passed, false);
+  assert.ok(initialAudit.itemsNeedingReview.some(i => i.token === '14 MG Road'));
 
-  // User explicitly approves sending facility context
-  const approvedTokens = new Set(['Metro Health North']);
-  const approvedAudit = auditOutboundPayload(textWithOrg, 'Check', vault, approvedTokens);
+  // User explicitly approves sending the address token (Allow action)
+  const approvedTokens = new Set(['14 MG Road']);
+  const approvedAudit = auditOutboundPayload(textWithAddress, 'Check', vault, approvedTokens);
   assert.strictEqual(approvedAudit.passed, true);
   assert.strictEqual(approvedAudit.unreviewedCount, 0);
 
   // Now sealAndAuthorizePayload succeeds!
-  const payload = sealAndAuthorizePayload(textWithOrg, 'Check', vault, approvedTokens);
+  const payload = sealAndAuthorizePayload(textWithAddress, 'Check', vault, approvedTokens);
   assert.strictEqual(payload.auditPassed, true);
-  assert.ok(payload.charsSent > 0);
+  // After Allow: present in payload unchanged
+  assert.ok(payload.sanitizedText.includes('14 MG Road'), 'After Allow, secret remains present in payload');
+  assert.ok(payload.approvedTokens && payload.approvedTokens.includes('14 MG Road'));
+
+  // And the receipt builder notes the approved tokens
+  const receiptBuilder = new ReceiptBuilder('medical');
+  receiptBuilder.setApprovedTokens(Array.from(approvedTokens));
+  receiptBuilder.setRoute('HYBRID');
+  receiptBuilder.setOutcome('SUCCESS');
+  const receipt = receiptBuilder.build();
+  assert.ok(receipt.approvedTokens && receipt.approvedTokens.includes('14 MG Road'), 'Receipt must record user approval');
 });
 
 test('Property 10: Oracle Placeholder Token Integrity & Generic Stand-in Warning Check', () => {

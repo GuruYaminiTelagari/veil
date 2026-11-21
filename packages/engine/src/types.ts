@@ -59,6 +59,7 @@ export type AuditedPayload = {
   readonly auditPassed: boolean;
   readonly maskedCount: number;
   readonly charsSent: number;
+  readonly approvedTokens?: string[];
 };
 
 export interface AuditFlaggedItem {
@@ -100,6 +101,7 @@ export interface BorderReceipt {
   route: string;
   outcome: 'SUCCESS' | 'BLOCKED_LEAK' | 'FALLBACK_RULES' | 'OFFLINE_POUCH';
   closingLine: string;
+  approvedTokens?: string[];
 }
 
 export interface FirestoreReceiptMetadata {

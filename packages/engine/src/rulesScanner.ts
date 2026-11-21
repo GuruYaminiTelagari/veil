@@ -134,10 +134,16 @@ export function scanWithRules(text: string): SensitiveSpan[] {
     addSpan(match.index, match.index + match[0].length, match[0], 'AMOUNT', 0.95);
   }
 
-  // 7. Dates (Standard formats: ISO, slash/dash/dot numeric, month-first, and hyphenated)
-  const dateRegex = /\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ \t]+\d{1,2}(?:st|nd|rd|th)?,?[ \t]+\d{4}|\d{1,2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*-\d{2,4})\b/gi;
+  // 7. Dates (Standard formats: ISO, slash/dash/dot numeric, month-first, day-first, spelled-out, and hyphenated)
+  const dateRegex = /\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ \t]+\d{1,2}(?:st|nd|rd|th)?,?[ \t]+\d{4}|\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ \t,]+\d{4}|\d{1,2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*-\d{2,4})\b/gi;
   while ((match = dateRegex.exec(text)) !== null) {
     addSpan(match.index, match.index + match[0].length, match[0], 'DATE', 0.92);
+  }
+
+  // Spelled-out dates (e.g. "the eighteenth of April, nineteen eighty-two")
+  const spelledOutDateRegex = /\b(?:the[ \t]+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|twenty-first|twenty-second|twenty-third|twenty-fourth|twenty-fifth|twenty-sixth|twenty-seventh|twenty-eighth|twenty-ninth|thirtieth|thirty-first)[ \t]+(?:of[ \t]+)?(?:January|February|March|April|May|June|July|August|September|October|November|December)(?:[ \t,]+(?:nineteen[ \t]+[a-z-]+|twenty[ \t]+[a-z-]+|\d{4}))?\b/gi;
+  while ((match = spelledOutDateRegex.exec(text)) !== null) {
+    addSpan(match.index, match.index + match[0].length, match[0], 'DATE', 0.95);
   }
 
   // 8. Health, Insurance, Order, and Account Reference Identifiers
@@ -170,14 +176,28 @@ export function scanWithRules(text: string): SensitiveSpan[] {
   }
 
   // Also match labeled facility context (e.g. "FACILITY: Metro Health North")
-  const labeledFacilityRegex = /\bFACILITY:\s*([A-Za-z0-9&'.-]+(?:[ \t]+[A-Za-z0-9&'.-]+)*?)(?=[ \t]+(?:in\s+|at\s+|[A-Z\s]+:|\n|$))/gi;
+  const labeledFacilityRegex = /\bFACILITY:\s*([A-Za-z0-9&'.-]+(?:[ \t]+(?!in\b|at\b)[A-Za-z0-9&'.-]+)*?)(?=[ \t]{2,}|\n|\r|$|[ \t]+(?:in\b|at\b))/gi;
   while ((match = labeledFacilityRegex.exec(text)) !== null) {
     const full = match[0];
     const val = match[1].trim();
-    if (val && !NON_ENTITY_VOCABULARY.has(val)) {
+    if (val && !NON_ENTITY_VOCABULARY.has(val) && val.length >= 3) {
       const idx = match.index + full.indexOf(val);
       addSpan(idx, idx + val.length, val, 'ORG', 0.98);
     }
+  }
+
+  // Title-plus-capitalized-name patterns (e.g. "Dr. Robert Sterling", "Doctor Sterling", "Mr. Vance")
+  const titleNameRegex = /\b(?:Dr\.|Doctor|Mr\.|Mrs\.|Ms\.|Miss|Prof\.|Professor|Hon\.|Rev\.)[ \t]+[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)*\b/g;
+  while ((match = titleNameRegex.exec(text)) !== null) {
+    const token = match[0];
+    addSpan(match.index, match.index + token.length, token, 'PERSON', 0.96);
+  }
+
+  // Street Addresses (e.g. "14 MG Road", "742 Evergreen Terrace")
+  const addressRegex = /\b\d{1,5}[ \t]+(?:[A-Za-z0-9&'.-]+[ \t]+){1,3}(?:Road|Rd|Street|St|Avenue|Ave|Boulevard|Blvd|Lane|Ln|Drive|Dr|Way|Court|Ct|Circle|Cir|Terrace|Ter|Plaza|Plz)\b/gi;
+  while ((match = addressRegex.exec(text)) !== null) {
+    const token = match[0].trim();
+    addSpan(match.index, match.index + token.length, token, 'ADDRESS', 0.95);
   }
 
   // Also match document header organization names (e.g., first 2 lines before dividers)

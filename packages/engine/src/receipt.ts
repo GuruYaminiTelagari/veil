@@ -10,6 +10,7 @@ export class ReceiptBuilder {
   private charsKeptPrivate: number = 0;
   private route: string = 'HYBRID_OPTIMAL';
   private outcome: 'SUCCESS' | 'BLOCKED_LEAK' | 'FALLBACK_RULES' | 'OFFLINE_POUCH' = 'SUCCESS';
+  private approvedTokens: string[] = [];
 
   constructor(caseFile: string) {
     this.id = 'rcpt_' + Math.random().toString(36).substring(2, 9) + '_' + Date.now().toString(36);
@@ -36,6 +37,11 @@ export class ReceiptBuilder {
 
   public setOutcome(outcome: 'SUCCESS' | 'BLOCKED_LEAK' | 'FALLBACK_RULES' | 'OFFLINE_POUCH'): this {
     this.outcome = outcome;
+    return this;
+  }
+
+  public setApprovedTokens(tokens: string[]): this {
+    this.approvedTokens = [...tokens];
     return this;
   }
 
@@ -69,7 +75,8 @@ export class ReceiptBuilder {
       onDevicePercentage,
       route: this.route,
       outcome: this.outcome,
-      closingLine
+      closingLine,
+      ...(this.approvedTokens.length > 0 ? { approvedTokens: [...this.approvedTokens] } : {})
     };
   }
 

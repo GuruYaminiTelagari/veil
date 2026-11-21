@@ -120,10 +120,16 @@ export function scanWithRules(text) {
     addSpan(match.index, match.index + match[0].length, match[0], 'AMOUNT', 0.95);
   }
 
-  // Dates (Standard formats: ISO, slash/dash/dot numeric, month-first, and hyphenated)
-  const dateRegex = /\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ \t]+\d{1,2}(?:st|nd|rd|th)?,?[ \t]+\d{4}|\d{1,2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*-\d{2,4})\b/gi;
+  // Dates (Standard formats: ISO, slash/dash/dot numeric, month-first, day-first, spelled-out, and hyphenated)
+  const dateRegex = /\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ \t]+\d{1,2}(?:st|nd|rd|th)?,?[ \t]+\d{4}|\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ \t,]+\d{4}|\d{1,2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*-\d{2,4})\b/gi;
   while ((match = dateRegex.exec(text)) !== null) {
     addSpan(match.index, match.index + match[0].length, match[0], 'DATE', 0.92);
+  }
+
+  // Spelled-out dates (e.g. "the eighteenth of April, nineteen eighty-two")
+  const spelledOutDateRegex = /\b(?:the[ \t]+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|twenty-first|twenty-second|twenty-third|twenty-fourth|twenty-fifth|twenty-sixth|twenty-seventh|twenty-eighth|twenty-ninth|thirtieth|thirty-first)[ \t]+(?:of[ \t]+)?(?:January|February|March|April|May|June|July|August|September|October|November|December)(?:[ \t,]+(?:nineteen[ \t]+[a-z-]+|twenty[ \t]+[a-z-]+|\d{4}))?\b/gi;
+  while ((match = spelledOutDateRegex.exec(text)) !== null) {
+    addSpan(match.index, match.index + match[0].length, match[0], 'DATE', 0.95);
   }
 
   // Health, Insurance, Order, and Account Reference Identifiers
@@ -154,14 +160,28 @@ export function scanWithRules(text) {
   }
 
   // Also match labeled facility context (e.g. "FACILITY: Metro Health North")
-  const labeledFacilityRegex = /\bFACILITY:\s*([A-Za-z0-9&'.-]+(?:[ \t]+[A-Za-z0-9&'.-]+)*?)(?=[ \t]+(?:in\s+|at\s+|[A-Z\s]+:|\n|$))/gi;
+  const labeledFacilityRegex = /\bFACILITY:\s*([A-Za-z0-9&'.-]+(?:[ \t]+(?!in\b|at\b)[A-Za-z0-9&'.-]+)*?)(?=[ \t]{2,}|\n|\r|$|[ \t]+(?:in\b|at\b))/gi;
   while ((match = labeledFacilityRegex.exec(text)) !== null) {
     const full = match[0];
     const val = match[1].trim();
-    if (val && !NON_ENTITY_VOCABULARY.has(val)) {
+    if (val && !NON_ENTITY_VOCABULARY.has(val) && val.length >= 3) {
       const idx = match.index + full.indexOf(val);
       addSpan(idx, idx + val.length, val, 'ORG', 0.98);
     }
+  }
+
+  // Title-plus-capitalized-name patterns (e.g. "Dr. Robert Sterling", "Doctor Sterling", "Mr. Vance")
+  const titleNameRegex = /\b(?:Dr\.|Doctor|Mr\.|Mrs\.|Ms\.|Miss|Prof\.|Professor|Hon\.|Rev\.)[ \t]+[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)*\b/g;
+  while ((match = titleNameRegex.exec(text)) !== null) {
+    const token = match[0];
+    addSpan(match.index, match.index + token.length, token, 'PERSON', 0.96);
+  }
+
+  // Street Addresses (e.g. "14 MG Road", "742 Evergreen Terrace")
+  const addressRegex = /\b\d{1,5}[ \t]+(?:[A-Za-z0-9&'.-]+[ \t]+){1,3}(?:Road|Rd|Street|St|Avenue|Ave|Boulevard|Blvd|Lane|Ln|Drive|Dr|Way|Court|Ct|Circle|Cir|Terrace|Ter|Plaza|Plz)\b/gi;
+  while ((match = addressRegex.exec(text)) !== null) {
+    const token = match[0].trim();
+    addSpan(match.index, match.index + token.length, token, 'ADDRESS', 0.95);
   }
 
   // Also match document header organization names (e.g., first 2 lines before dividers)
@@ -463,8 +483,8 @@ export function maskText(originalText, rawSpans, vault, dial = 'Strict') {
 function extractContextSnippet(text, token) {
   const idx = text.indexOf(token);
   if (idx === -1) return token;
-  const start = Math.max(0, idx - 18);
-  const end = Math.min(text.length, idx + token.length + 18);
+  const start = Math.max(0, idx - 20);
+  const end = Math.min(text.length, idx + token.length + 20);
   const prefix = start > 0 ? '...' : '';
   const suffix = end < text.length ? '...' : '';
   const before = text.slice(start, idx).replace(/[\r\n\t]+/g, ' ');
@@ -476,13 +496,29 @@ function isPlaceholderCodename(token) {
   return /^[A-Z]+_[A-Z0-9]+$/.test(token) || /^(?:PERSON|DATE|ID|ORG|HEALTH|AMOUNT|CARD|IBAN|PHONE|EMAIL|URL|ADDRESS)_[A-Z0-9]+$/i.test(token);
 }
 
+export function isValidIdToken(token) {
+  if (!token) return false;
+  // Never flag pure hyphenated words like "out-of-range", "follow-up", "pre-diabetes"
+  if (/^[a-zA-Z]+(?:-[a-zA-Z]+)+$/.test(token)) return false;
+
+  // Must contain digits
+  if (!/\d/.test(token)) return false;
+
+  // Must have at least 6 digits
+  const digits = token.replace(/\D/g, '');
+  if (digits.length < 6) return false;
+
+  return true;
+}
+
 export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approvedTokens = new Set()) {
   const leaksFound = [];
   const reviewMap = new Map();
   const details = [];
 
-  const combinedPayload = `${sanitizedText}\n${systemPrompt}`;
-  const lowerCombined = combinedPayload.toLowerCase();
+  // Run audit strictly on outbound document text, never on instruction template
+  const textToAudit = sanitizedText;
+  const lowerText = textToAudit.toLowerCase();
 
   const addReviewItem = (token, type, reason) => {
     const trimmed = token.trim();
@@ -511,7 +547,7 @@ export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approve
         token: trimmed,
         type,
         reason,
-        contextSnippet: extractContextSnippet(combinedPayload, trimmed),
+        contextSnippet: extractContextSnippet(textToAudit, trimmed),
         isCritical: false,
         approved: false
       });
@@ -523,7 +559,7 @@ export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approve
   for (const secret of secrets) {
     if (secret.length < 3) continue;
     if (isPlaceholderCodename(secret)) continue;
-    if (lowerCombined.includes(secret.toLowerCase())) {
+    if (lowerText.includes(secret.toLowerCase())) {
       leaksFound.push(secret);
       details.push(`Critical: Vault secret "${secret}" was detected unmasked in outbound payload.`);
     }
@@ -532,7 +568,7 @@ export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approve
   // 2. High-Risk Critical Detectors (Emails, Phones, URLs, Addresses)
   const emailRegex = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
   let match;
-  while ((match = emailRegex.exec(combinedPayload)) !== null) {
+  while ((match = emailRegex.exec(textToAudit)) !== null) {
     const token = match[0];
     if (!approvedTokens.has(token) && !isPlaceholderCodename(token)) {
       addReviewItem(token, 'EMAIL', `Email address (${token}) detected in outbound payload`);
@@ -540,7 +576,7 @@ export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approve
   }
 
   const phoneRegex = /(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b|\b\+?\d[\d -]{9,}\d\b/g;
-  while ((match = phoneRegex.exec(combinedPayload)) !== null) {
+  while ((match = phoneRegex.exec(textToAudit)) !== null) {
     const token = match[0].trim();
     const digitsOnly = token.replace(/\D/g, '');
     if (digitsOnly.length >= 7 && digitsOnly.length <= 15 && !approvedTokens.has(token) && !isPlaceholderCodename(token)) {
@@ -549,22 +585,39 @@ export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approve
   }
 
   const urlRegex = /\b(?:https?:\/\/|www\.)[A-Za-z0-9.-]+(?:\.[A-Za-z]{2,})+(?:\/[^\s)]*)?\b/g;
-  while ((match = urlRegex.exec(combinedPayload)) !== null) {
+  while ((match = urlRegex.exec(textToAudit)) !== null) {
     const token = match[0];
     if (!approvedTokens.has(token) && !isPlaceholderCodename(token)) {
       addReviewItem(token, 'URL', `Web URL (${token}) detected in outbound payload`);
     }
   }
 
-  const addressRegex = /\b\d{1,5}[ \t]+[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,2}[ \t]+(?:Street|St|Avenue|Ave|Boulevard|Blvd|Road|Rd|Drive|Dr|Lane|Ln|Way|Court|Ct|Circle|Cir|Terrace|Ter|Plaza|Plz|Suite|Ste|Apt|Building|Bldg)\b/g;
-  while ((match = addressRegex.exec(combinedPayload)) !== null) {
-    const token = match[0];
+  const addressRegex = /\b\d{1,5}[ \t]+(?:[A-Za-z0-9&'.-]+[ \t]+){1,3}(?:Road|Rd|Street|St|Avenue|Ave|Boulevard|Blvd|Lane|Ln|Drive|Dr|Way|Court|Ct|Circle|Cir|Terrace|Ter|Plaza|Plz)\b/gi;
+  while ((match = addressRegex.exec(textToAudit)) !== null) {
+    const token = match[0].trim();
     if (!approvedTokens.has(token) && !isPlaceholderCodename(token)) {
       addReviewItem(token, 'ADDRESS', `Street address (${token}) detected in outbound payload`);
     }
   }
 
-  // 3. Dates in ALL Common Formats
+  // 3. Spelled-Out Dates
+  const spelledOutDateRegex = /\b(?:the[ \t]+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|twenty-first|twenty-second|twenty-third|twenty-fourth|twenty-fifth|twenty-sixth|twenty-seventh|twenty-eighth|twenty-ninth|thirtieth|thirty-first)[ \t]+(?:of[ \t]+)?(?:January|February|March|April|May|June|July|August|September|October|November|December)(?:[ \t,]+(?:nineteen[ \t]+[a-z-]+|twenty[ \t]+[a-z-]+|\d{4}))?\b/gi;
+  while ((match = spelledOutDateRegex.exec(textToAudit)) !== null) {
+    const token = match[0].trim();
+    if (!isPlaceholderCodename(token)) {
+      addReviewItem(token, 'DATE', `Spelled-out date (${token}) detected in outbound payload`);
+    }
+  }
+
+  const spelledOutMonthFirstRegex = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December)[ \t]+(?:the[ \t]+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|twenty-first|twenty-second|twenty-third|twenty-fourth|twenty-fifth|twenty-sixth|twenty-seventh|twenty-eighth|twenty-ninth|thirtieth|thirty-first)(?:[ \t,]+(?:nineteen[ \t]+[a-z-]+|twenty[ \t]+[a-z-]+|\d{4}))?\b/gi;
+  while ((match = spelledOutMonthFirstRegex.exec(textToAudit)) !== null) {
+    const token = match[0].trim();
+    if (!isPlaceholderCodename(token)) {
+      addReviewItem(token, 'DATE', `Spelled-out date (${token}) detected in outbound payload`);
+    }
+  }
+
+  // Standard Dates in ALL Common Formats
   const dateRegexes = [
     /\b\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[ \t,]+\d{4}\b/gi,
     /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[ \t]+\d{1,2}(?:st|nd|rd|th)?[ \t,]+\d{4}\b/gi,
@@ -572,8 +625,8 @@ export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approve
     /\b\d{1,2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*-\d{2,4}\b/gi
   ];
   for (const r of dateRegexes) {
-    while ((match = r.exec(combinedPayload)) !== null) {
-      const token = match[0];
+    while ((match = r.exec(textToAudit)) !== null) {
+      const token = match[0].trim();
       if (!isPlaceholderCodename(token)) {
         addReviewItem(token, 'DATE', `Date (${token}) detected in outbound payload`);
       }
@@ -582,7 +635,7 @@ export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approve
 
   // 4. Birth & Age Wording
   const birthRegex = /\b(?:born(?:[ \t]+on)?|DOB|Date of Birth|birth\s*date)\s*[:#]?[ \t]*([A-Za-z0-9,./ -]{3,30}?)(?=[,.;\n]|$|\s+[A-Z]{2,}:)/gi;
-  while ((match = birthRegex.exec(combinedPayload)) !== null) {
+  while ((match = birthRegex.exec(textToAudit)) !== null) {
     const rawMatch = match[0];
     const val = match[1]?.trim();
     const tokenToFlag = (val && val.length >= 3 && !isPlaceholderCodename(val)) ? val : rawMatch;
@@ -592,7 +645,7 @@ export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approve
   }
 
   const ageRegex = /\b(?:\d{1,3}[ \t]*(?:years old|yo|y\.o\.|-year-old)|(?:age|aged)[ \t]+\d{1,3})\b/gi;
-  while ((match = ageRegex.exec(combinedPayload)) !== null) {
+  while ((match = ageRegex.exec(textToAudit)) !== null) {
     const token = match[0];
     if (!isPlaceholderCodename(token)) {
       addReviewItem(token, 'HEALTH', `Age wording (${token}) detected in outbound payload`);
@@ -601,41 +654,41 @@ export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approve
 
   // 5. Title-Plus-Capitalized-Name Patterns
   const titleNameRegex = /\b(?:Dr\.|Doctor|Mr\.|Mrs\.|Ms\.|Miss|Prof\.|Professor|Hon\.|Rev\.)[ \t]+[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)*\b/g;
-  while ((match = titleNameRegex.exec(combinedPayload)) !== null) {
+  while ((match = titleNameRegex.exec(textToAudit)) !== null) {
     const token = match[0];
     if (!token.includes('_') && !isPlaceholderCodename(token)) {
       addReviewItem(token, 'PERSON', `Title and personal name (${token}) detected in outbound payload`);
     }
   }
 
-  // 6. ID-Like Tokens & Structured Identifiers
-  const lettersDigitsRegex = /\b[A-Za-z]{1,5}[-_]?[0-9]{6,}\b/g;
-  while ((match = lettersDigitsRegex.exec(combinedPayload)) !== null) {
+  // 6. ID-Like Tokens & Structured Identifiers (requiring >=6 digits; never plain words)
+  const structuredIdRegex = /\b[A-Za-z0-9]{2,}(?:-[A-Za-z0-9]+)+\b/g;
+  while ((match = structuredIdRegex.exec(textToAudit)) !== null) {
     const token = match[0];
-    if (!isPlaceholderCodename(token)) {
-      addReviewItem(token, 'ID', `Identifier token with letters and digits (${token}) detected`);
-    }
-  }
-
-  const structuredIdRegex = /\b[A-Za-z0-9]{2,}(?:-[A-Za-z0-9]+){2,}\b|\b[A-Z]{2,}-\d{4,}\b/g;
-  while ((match = structuredIdRegex.exec(combinedPayload)) !== null) {
-    const token = match[0];
-    if (!isPlaceholderCodename(token) && token.toUpperCase() !== 'ID') {
+    if (isValidIdToken(token) && !isPlaceholderCodename(token)) {
       addReviewItem(token, 'ID', `Structured identifier (${token}) needs review before release`);
     }
   }
 
-  const labeledIdRegex = /\b(?:MRN|ORDER|INSURANCE|POLICY|CLAIM|ACCOUNT|ACCT|REF|Rx#?)\s*[:#]\s*([A-Za-z0-9-]{3,})\b/gi;
-  while ((match = labeledIdRegex.exec(combinedPayload)) !== null) {
+  const lettersDigitsRegex = /\b[A-Za-z]{1,5}[-_]?[0-9]{6,}\b|\b[0-9]{6,}[-_]?[A-Za-z]{1,5}\b/g;
+  while ((match = lettersDigitsRegex.exec(textToAudit)) !== null) {
+    const token = match[0];
+    if (isValidIdToken(token) && !isPlaceholderCodename(token)) {
+      addReviewItem(token, 'ID', `Identifier token with letters and digits (${token}) detected`);
+    }
+  }
+
+  const labeledIdRegex = /\b(?:MRN|ORDER(?:\s+ID)?|INSURANCE(?:\s+ID)?|POLICY(?:\s+NO)?|CLAIM(?:\s+NO)?|ACCOUNT(?:\s+NO)?|ACCT|REF)\s*[:#]\s*([A-Za-z0-9-]{6,})\b/gi;
+  while ((match = labeledIdRegex.exec(textToAudit)) !== null) {
     const val = match[1]?.trim();
-    if (val && !isPlaceholderCodename(val) && val.toUpperCase() !== 'ID') {
+    if (val && isValidIdToken(val) && !isPlaceholderCodename(val)) {
       addReviewItem(val, 'ID', `Labeled account/policy identifier (${val}) detected`);
     }
   }
 
   // 7. Long Digit Runs: 6 or more consecutive digits
   const digitRunRegex = /\b\d{6,}\b/g;
-  while ((match = digitRunRegex.exec(combinedPayload)) !== null) {
+  while ((match = digitRunRegex.exec(textToAudit)) !== null) {
     const token = match[0];
     if (!isPlaceholderCodename(token)) {
       addReviewItem(token, 'ID', `Unmasked digit sequence (${token}) needs review`);
@@ -644,7 +697,7 @@ export function auditOutboundPayload(sanitizedText, systemPrompt, vault, approve
 
   // 8. Facilities, Healthcare Organizations, and Clinical Entities in Outbound Egress
   const facilityRegex = /\b(?:[A-Za-z0-9&'.-]+(?:[ \t]+[A-Za-z0-9&'.-]+)*[ \t]+(?:Health(?:[ \t]+(?:System|Systems|Network|Center|Group))?|HEALTH(?:[ \t]+(?:SYSTEM|SYSTEMS|NETWORK|CENTER|GROUP))?|Hospital|HOSPITAL|Clinic|CLINIC|Medical Center|MEDICAL CENTER|Laboratory|LABORATORY|Laboratories|LABORATORIES|Systems|SYSTEMS|System|SYSTEM)(?:[ \t]+(?:North|South|East|West|Central|Main|Plaza|Branch|NORTH|SOUTH|EAST|WEST|CENTRAL))?)\b/g;
-  while ((match = facilityRegex.exec(combinedPayload)) !== null) {
+  while ((match = facilityRegex.exec(textToAudit)) !== null) {
     const token = match[0].trim();
     if (!NON_ENTITY_VOCABULARY.has(token) && token.length >= 4 && !isPlaceholderCodename(token)) {
       addReviewItem(token, 'ORG', `Facility/organization (${token}) detected in outbound payload`);
@@ -681,7 +734,8 @@ export function sealAndAuthorizePayload(sanitizedText, systemPrompt, vault, appr
     auditTimestamp: Date.now(),
     auditPassed: true,
     maskedCount: vault.size(),
-    charsSent: sanitizedText.length + systemPrompt.length
+    charsSent: sanitizedText.length + systemPrompt.length,
+    approvedTokens: Array.from(approvedTokens)
   };
 }
 
@@ -877,6 +931,7 @@ export class ReceiptBuilder {
     this.charsKeptPrivate = 0;
     this.route = 'HYBRID_OPTIMAL';
     this.outcome = 'SUCCESS';
+    this.approvedTokens = [];
   }
 
   recordStep(name, brain, ms, charsIn, charsOut) {
@@ -898,6 +953,11 @@ export class ReceiptBuilder {
 
   setOutcome(outcome) {
     this.outcome = outcome;
+    return this;
+  }
+
+  setApprovedTokens(tokens) {
+    this.approvedTokens = [...tokens];
     return this;
   }
 
@@ -930,7 +990,8 @@ export class ReceiptBuilder {
       onDevicePercentage,
       route: this.route,
       outcome: this.outcome,
-      closingLine
+      closingLine,
+      ...(this.approvedTokens.length > 0 ? { approvedTokens: [...this.approvedTokens] } : {})
     };
   }
 }
@@ -1435,6 +1496,12 @@ export function renderReceiptHTML(receipt) {
         <div class="flex justify-between"><span class="text-gray-600">Outbound Payload:</span><span class="font-bold">${receipt.charsSent} B</span></div>
         <div class="flex justify-between"><span class="text-gray-600">Customs Route:</span><span class="font-bold">${receipt.route === 'MAP_REDUCE' ? 'Map-Reduce' : 'Hybrid'}</span></div>
         <div class="flex justify-between"><span class="text-gray-600">Gate Audit Outcome:</span><span class="font-bold ${receipt.outcome === 'SUCCESS' ? 'text-emerald-700' : 'text-[#B3261E]'}">${receipt.outcome}</span></div>
+        ${receipt.approvedTokens && receipt.approvedTokens.length > 0 ? `
+        <div class="flex justify-between items-start text-amber-900 bg-amber-50 p-1.5 rounded border border-amber-200 mt-1">
+          <span class="text-amber-800 font-bold">Approved Allowances:</span>
+          <span class="font-mono text-right max-w-[140px] truncate" title="${receipt.approvedTokens.join(', ')}">${receipt.approvedTokens.join(', ')}</span>
+        </div>
+        ` : ''}
       </div>
 
       <div class="mt-4 pt-3 border-t-2 border-dashed border-gray-400 text-center">
@@ -1922,6 +1989,7 @@ class VeilApp {
     this.currentRawText = '';
     this.vault = new LocalVault();
     this.spans = [];
+    this.activeMaskSpans = [];
     this.activeDial = 'Strict';
     this.viewMode = 'dossier'; // 'dossier' | 'raw'
     this.approvedTokens = new Set();
@@ -1995,7 +2063,7 @@ class VeilApp {
     this.render();
 
     const result = await brain.scanEntitiesOnDevice(this.currentRawText);
-    this.spans = result.spans;
+    this.spans = deduplicateAndMergeSpans(result.spans, this.currentRawText);
     this.unmaskedSpans = [];
     this.recomputeMask();
     this.isScanning = false;
@@ -2005,11 +2073,23 @@ class VeilApp {
   }
 
   recomputeMask() {
+    const filtered = filterSpansByDial(this.spans, this.activeDial);
+    this.activeMaskSpans = deduplicateAndMergeSpans(filtered, this.currentRawText);
+
     this.vault.clear();
-    const maskResult = maskText(this.currentRawText, this.spans, this.vault, this.activeDial);
+    const maskResult = maskText(this.currentRawText, this.activeMaskSpans, this.vault, this.activeDial);
     this.maskedText = maskResult.maskedText;
     this.sensitivityLevel = maskResult.sensitivityLevel;
     this.residualRiskNote = maskResult.residualRiskNote;
+
+    // Filter unmaskedSpans: an unmasked entity must NOT be present in activeMaskSpans
+    this.unmaskedSpans = this.unmaskedSpans.filter(u => {
+      const uText = u.text.trim().toLowerCase();
+      return !this.activeMaskSpans.some(m => {
+        const mText = m.text.trim().toLowerCase();
+        return mText === uText || mText.includes(uText) || (u.start >= m.start && u.end <= m.end);
+      });
+    });
 
     const currentCase = CASE_FILES[this.activeCaseIndex];
     this.currentAudit = auditOutboundPayload(
@@ -2020,53 +2100,77 @@ class VeilApp {
     );
   }
 
-  removeSpan(index) {
-    const removed = this.spans.splice(index, 1)[0];
-    if (removed) {
-      this.unmaskedSpans.push(removed);
-      sound.playSealCrack();
-    }
-    this.recomputeMask();
-    this.render();
-  }
+  unmaskEntityText(text) {
+    const lower = text.toLowerCase().trim();
+    const removed = [];
+    this.spans = this.spans.filter(s => {
+      const sLower = s.text.toLowerCase().trim();
+      if (sLower === lower || sLower.includes(lower) || lower.includes(sLower)) {
+        removed.push(s);
+        return false;
+      }
+      return true;
+    });
 
-  removeSpansByIndices(indices) {
-    const sorted = [...indices].sort((a, b) => b - a);
-    for (const idx of sorted) {
-      const removed = this.spans.splice(idx, 1)[0];
-      if (removed) {
-        this.unmaskedSpans.push(removed);
+    for (const r of removed) {
+      if (!this.unmaskedSpans.some(u => u.text.toLowerCase().trim() === r.text.toLowerCase().trim())) {
+        this.unmaskedSpans.push(r);
       }
     }
+
     sound.playSealCrack();
     this.recomputeMask();
     this.render();
   }
 
-  restoreSpan(index) {
-    const restored = this.unmaskedSpans.splice(index, 1)[0];
-    if (restored) {
-      this.spans.push(restored);
-      this.approvedTokens.delete(restored.text);
-      sound.playSealCrack();
-    }
-    this.recomputeMask();
-    this.render();
-  }
-
-  restoreSpansByIndices(indices) {
-    const sorted = [...indices].sort((a, b) => b - a);
-    for (const idx of sorted) {
-      const restored = this.unmaskedSpans.splice(idx, 1)[0];
-      if (restored) {
-        this.spans.push(restored);
-        this.approvedTokens.delete(restored.text);
+  reshieldEntityText(text) {
+    const lower = text.toLowerCase().trim();
+    const restored = [];
+    this.unmaskedSpans = this.unmaskedSpans.filter(u => {
+      const uLower = u.text.toLowerCase().trim();
+      if (uLower === lower || uLower.includes(lower) || lower.includes(uLower)) {
+        restored.push(u);
+        return false;
       }
+      return true;
+    });
+
+    for (const r of restored) {
+      this.spans.push(r);
+      this.approvedTokens.delete(r.text);
     }
     this.spans.sort((a, b) => a.start - b.start);
     sound.playSealCrack();
     this.recomputeMask();
     this.render();
+  }
+
+  removeSpan(index) {
+    const span = this.activeMaskSpans[index] || this.spans[index];
+    if (span) {
+      this.unmaskEntityText(span.text);
+    }
+  }
+
+  removeSpansByIndices(indices) {
+    for (const idx of indices) {
+      const span = this.activeMaskSpans[idx] || this.spans[idx];
+      if (span) this.unmaskEntityText(span.text);
+    }
+  }
+
+  restoreSpan(index) {
+    const restored = this.unmaskedSpans[index];
+    if (restored) {
+      this.reshieldEntityText(restored.text);
+    }
+  }
+
+  restoreSpansByIndices(indices) {
+    for (const idx of indices) {
+      const restored = this.unmaskedSpans[idx];
+      if (restored) this.reshieldEntityText(restored.text);
+    }
   }
 
   shieldFlaggedToken(token, type = 'ID') {
@@ -2112,25 +2216,21 @@ class VeilApp {
   }
 
   renderDossierHTML() {
-    if (!this.spans || this.spans.length === 0) {
+    const activeSpans = this.activeMaskSpans || [];
+    if (activeSpans.length === 0) {
       return this.escapeHtml(this.currentRawText);
     }
-
-    const filtered = filterSpansByDial(this.spans, this.activeDial);
-    const sorted = deduplicateAndMergeSpans(filtered);
 
     let html = '';
     let lastIndex = 0;
 
-    for (let i = 0; i < sorted.length; i++) {
-      const span = sorted[i];
+    for (let i = 0; i < activeSpans.length; i++) {
+      const span = activeSpans[i];
       if (span.start > lastIndex) {
         html += this.escapeHtml(this.currentRawText.slice(lastIndex, span.start));
       }
 
-      const origIdx = this.spans.findIndex(s => s.start === span.start && s.end === span.end);
-
-      html += `<mark class="inline-redaction-seal" data-span-index="${origIdx}" title="Shielded in local vault (${this.escapeHtml(span.text)}). Click to unmask.">`
+      html += `<mark class="inline-redaction-seal" data-entity-text="${this.escapeHtml(span.text)}" data-active-span-index="${i}" title="Shielded in local vault (${this.escapeHtml(span.text)}). Click to unmask.">`
         + `<span class="seal-pip"></span>`
         + `<span class="redacted-bar">████</span>`
         + `<span>${span.codename || span.type}</span>`
@@ -2259,6 +2359,7 @@ Amount Due: $1,420.00 USD`;
 
     const receiptBuilder = new ReceiptBuilder(currentCase.id);
     receiptBuilder.setRoute(route.route);
+    receiptBuilder.setApprovedTokens(Array.from(this.approvedTokens));
 
     const scanLabel = this.brainStatus?.onDeviceAvailable ? 'On-device model scan' : 'Rules scan';
     receiptBuilder.recordStep(scanLabel, 'DEVICE', Math.max(1, Math.round(this.currentRawText.length / 32)), this.currentRawText.length, this.maskedText.length);
@@ -2544,12 +2645,12 @@ Amount Due: $1,420.00 USD`;
                       ${this.vault.size()} Secrets Shielded
                     </span>
                     <span class="text-[9px] text-gray-600 truncate max-w-[140px]">
-                      (${this.spans.slice(0, 3).map(s => s.text).join(', ')}${this.spans.length > 3 ? '...' : ''})
+                      (${this.activeMaskSpans.slice(0, 3).map(s => s.text).join(', ')}${this.activeMaskSpans.length > 3 ? '...' : ''})
                     </span>
                   </div>
                   <div class="flex items-center space-x-1.5 shrink-0">
                     <button id="btn-toggle-chips" class="text-[9px] bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold px-2 py-0.5 rounded border border-gray-400 transition cursor-pointer">
-                      ${this.chipsExpanded ? '▲ Collapse Chips' : `▼ Show Chips (${this.spans.length})`}
+                      ${this.chipsExpanded ? '▲ Collapse Chips' : `▼ Show Chips (${this.activeMaskSpans.length})`}
                     </button>
                   </div>
                 </div>
@@ -2562,22 +2663,21 @@ Amount Due: $1,420.00 USD`;
                     </div>
                     <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
                       ${(() => {
-                        if (this.spans.length === 0) {
+                        if (this.activeMaskSpans.length === 0) {
                           return '<span class="text-gray-500 italic text-[10px]">No sensitive entities detected.</span>';
                         }
                         const entityGroups = new Map();
-                        this.spans.forEach((s, idx) => {
-                          const key = s.text.toLowerCase();
+                        this.activeMaskSpans.forEach(s => {
+                          const key = s.text.toLowerCase().trim();
                           if (!entityGroups.has(key)) {
-                            entityGroups.set(key, { span: s, count: 1, indices: [idx] });
+                            entityGroups.set(key, { span: s, count: 1 });
                           } else {
                             const g = entityGroups.get(key);
                             g.count++;
-                            g.indices.push(idx);
                           }
                         });
                         return Array.from(entityGroups.values()).map(g => `
-                          <button class="wax-seal-chip hover:opacity-80 transition cursor-pointer" data-span-indices="${g.indices.join(',')}" title="Click to unmask this entity">
+                          <button class="wax-seal-chip hover:opacity-80 transition cursor-pointer" data-entity-text="${this.escapeHtml(g.span.text)}" title="Click to unmask this entity">
                             <span>🛡️ ${g.span.codename || g.span.type}</span>
                             <span class="text-[8px] opacity-80">(${g.span.text}${g.count > 1 ? ` ×${g.count}` : ''})</span>
                             <span class="text-[8px] ml-0.5">✕</span>
@@ -2592,18 +2692,17 @@ Amount Due: $1,420.00 USD`;
                         <div class="flex flex-wrap gap-1 max-h-14 overflow-y-auto">
                           ${(() => {
                             const unmaskedGroups = new Map();
-                            this.unmaskedSpans.forEach((s, idx) => {
-                              const key = s.text.toLowerCase();
+                            this.unmaskedSpans.forEach(s => {
+                              const key = s.text.toLowerCase().trim();
                               if (!unmaskedGroups.has(key)) {
-                                unmaskedGroups.set(key, { span: s, count: 1, indices: [idx] });
+                                unmaskedGroups.set(key, { span: s, count: 1 });
                               } else {
                                 const g = unmaskedGroups.get(key);
                                 g.count++;
-                                g.indices.push(idx);
                               }
                             });
                             return Array.from(unmaskedGroups.values()).map(g => `
-                              <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[9px] transition cursor-pointer flex items-center space-x-1" data-restore-indices="${g.indices.join(',')}" title="Click to put this back into the vault">
+                              <button class="px-2 py-0.5 rounded-full border border-dashed border-gray-600 text-gray-800 bg-gray-100/90 hover:bg-amber-200 text-[9px] transition cursor-pointer flex items-center space-x-1" data-restore-text="${this.escapeHtml(g.span.text)}" title="Click to put this back into the vault">
                                 <span>+ Re-shield:</span>
                                 <span class="font-bold">${g.span.text}${g.count > 1 ? ` ×${g.count}` : ''}</span>
                               </button>
@@ -2894,8 +2993,13 @@ Amount Due: $1,420.00 USD`;
     document.querySelectorAll('.inline-redaction-seal').forEach(seal => {
       seal.addEventListener('click', e => {
         e.stopPropagation();
-        const idx = parseInt(seal.getAttribute('data-span-index') || '-1', 10);
-        if (idx >= 0) this.removeSpan(idx);
+        const text = seal.getAttribute('data-entity-text');
+        if (text) {
+          this.unmaskEntityText(text);
+        } else {
+          const idx = parseInt(seal.getAttribute('data-active-span-index') || seal.getAttribute('data-span-index') || '-1', 10);
+          if (idx >= 0) this.removeSpan(idx);
+        }
       });
     });
 
@@ -2903,28 +3007,38 @@ Amount Due: $1,420.00 USD`;
     document.querySelectorAll('.wax-seal-chip').forEach(btn => {
       btn.addEventListener('click', e => {
         const el = e.currentTarget;
-        const indicesAttr = el.getAttribute('data-span-indices');
-        if (indicesAttr) {
-          const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
-          this.removeSpansByIndices(indices);
+        const text = el.getAttribute('data-entity-text');
+        if (text) {
+          this.unmaskEntityText(text);
         } else {
-          const idx = parseInt(el.getAttribute('data-span-index') || '-1', 10);
-          if (idx >= 0) this.removeSpan(idx);
+          const indicesAttr = el.getAttribute('data-span-indices');
+          if (indicesAttr) {
+            const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
+            this.removeSpansByIndices(indices);
+          } else {
+            const idx = parseInt(el.getAttribute('data-span-index') || '-1', 10);
+            if (idx >= 0) this.removeSpan(idx);
+          }
         }
       });
     });
 
     // Re-shield unmasked items
-    document.querySelectorAll('[data-restore-indices], [data-restore-index]').forEach(btn => {
+    document.querySelectorAll('[data-restore-text], [data-restore-indices], [data-restore-index]').forEach(btn => {
       btn.addEventListener('click', e => {
         const el = e.currentTarget;
-        const indicesAttr = el.getAttribute('data-restore-indices');
-        if (indicesAttr) {
-          const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
-          this.restoreSpansByIndices(indices);
+        const text = el.getAttribute('data-restore-text');
+        if (text) {
+          this.reshieldEntityText(text);
         } else {
-          const idx = parseInt(el.getAttribute('data-restore-index') || '-1', 10);
-          if (idx >= 0) this.restoreSpan(idx);
+          const indicesAttr = el.getAttribute('data-restore-indices');
+          if (indicesAttr) {
+            const indices = indicesAttr.split(',').map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
+            this.restoreSpansByIndices(indices);
+          } else {
+            const idx = parseInt(el.getAttribute('data-restore-index') || '-1', 10);
+            if (idx >= 0) this.restoreSpan(idx);
+          }
         }
       });
     });
