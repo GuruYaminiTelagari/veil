@@ -212,8 +212,8 @@ export class BrainOrchestrator {
       let match: RegExpExecArray | null;
       while ((match = nameRegex.exec(rawText)) !== null) {
         const text = match[0];
-        // Classify facilities and organizations as ORG
-        if (/\b(?:Health|Hospital|Clinic|Systems?|Medical|Laboratory|Dynamics|Ventures|Capital)\b/i.test(text)) {
+        // Classify facilities and organizations as ORG; never tag facility words as PERSON
+        if (/\b(?:Health|Hospital|Clinic|Systems?|Medical|Laboratory|Laboratories|Center|Care|Infirmary|Metro|Metropolitan|General|Pharmacy|Dynamics|Ventures|Capital|Financial|Group|Corporation|Inc|Corp|LLC)\b/i.test(text)) {
           modelSpans.push({
             text,
             type: 'ORG',

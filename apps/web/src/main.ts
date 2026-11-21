@@ -347,7 +347,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
     const ring = document.getElementById('hold-progress-ring');
     const btn = document.getElementById('btn-hold-release');
     if (ring) {
-      const offset = 163 - (163 * this.holdProgress) / 100;
+      const offset = 289 - (289 * this.holdProgress) / 100;
       ring.setAttribute('stroke-dashoffset', offset.toString());
     }
     if (btn) {
@@ -479,6 +479,24 @@ Notice: Insurance claim pending authorization with BCBS.`;
     }
   }
 
+  private resetDemo() {
+    this.receiptHistory = [];
+    this.pouchQueue = [];
+    try {
+      localStorage.removeItem('veil_receipt_history');
+      localStorage.removeItem('veil_pouch_queue');
+    } catch {}
+    this.activeReceipt = null;
+    this.cloudResponse = '';
+    this.unsealedResponse = '';
+    this.unsealResult = null;
+    this.holdProgress = 0;
+    this.isReleasing = false;
+    this.approvedTokens.clear();
+    this.loadCaseFile(0);
+    sound.playPouchSwoosh();
+  }
+
   private bindEvents() {
     window.addEventListener('pointerup', () => {
       if (this.isReleasing) this.cancelHoldToRelease();
@@ -529,6 +547,10 @@ Notice: Insurance claim pending authorization with BCBS.`;
             <button id="toggle-sound-btn" class="px-2 py-1 rounded border border-gray-700 hover:bg-gray-800 transition cursor-pointer flex items-center space-x-1">
               ${this.soundEnabled ? ICONS.soundOn : ICONS.soundOff}
               <span>${this.soundEnabled ? 'ON' : 'OFF'}</span>
+            </button>
+            <button id="btn-reset-demo" class="px-2.5 py-1 rounded border border-rose-800/80 bg-rose-950/60 hover:bg-rose-900 text-rose-200 font-bold flex items-center space-x-1 transition cursor-pointer shadow-sm" title="Clear ledger & pouch, reset demo to pristine state for recording">
+              <span>↺</span>
+              <span>Reset Demo</span>
             </button>
             <button id="toggle-plain-btn" class="px-2 py-1 rounded border border-gray-700 hover:bg-gray-800 transition cursor-pointer">
               ${this.plainMode ? 'Plain' : 'Noir'}
@@ -720,9 +742,9 @@ Notice: Insurance claim pending authorization with BCBS.`;
           </section>
 
           <!-- ROOM 2: CUSTOMS GATE (PERMANENTLY VISIBLE, FIXED LAYOUT) -->
-          <section class="col-span-2 bg-[#121620] border-r border-gray-800 p-3 flex flex-col justify-between items-center text-center h-full min-h-0 overflow-hidden shrink-0">
+          <section class="col-span-2 bg-[#121620] border-r border-gray-800 p-3 flex flex-col justify-start items-center text-center h-full min-h-0 overflow-hidden shrink-0 space-y-2.5">
             <!-- TOP: HEADER & LIVE BRAIN METER -->
-            <div class="w-full space-y-2 shrink-0">
+            <div class="w-full space-y-1.5 shrink-0">
               <div class="pb-1.5 border-b border-gray-700 w-full">
                 <div class="text-[11px] font-bold tracking-widest text-amber-400 uppercase font-mono">CUSTOMS GATE</div>
                 <div class="text-[9px] text-gray-400 font-sans">Nothing leaves without your approval</div>
@@ -736,8 +758,8 @@ Notice: Insurance claim pending authorization with BCBS.`;
               </div>
             </div>
 
-            <!-- MIDDLE: GATE AUDIT STATUS (FIXED IN VIEW) -->
-            <div class="w-full my-auto py-2 shrink-0">
+            <!-- GATE AUDIT STATUS BOX -->
+            <div class="w-full shrink-0">
               <div class="bg-[#181E29] p-2.5 rounded border border-gray-800 text-left text-xs font-mono space-y-1.5 w-full">
                 <div class="flex items-center justify-between pb-1 border-b border-gray-700">
                   <span class="text-[10px] text-gray-400 font-bold uppercase">Gate Audit:</span>
@@ -754,7 +776,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 </div>
 
                 <div class="text-[10px] font-mono ${gatePassed ? 'text-emerald-400' : 'text-amber-300'} font-bold leading-tight">
-                  ${gatePassed ? '✓ 0 known secrets, 0 items need review' : `⚠️ 0 known secrets, ${unreviewedCount} item(s) need review`}
+                  ${gatePassed ? '✓ All detected secrets masked. 0 items need review.' : `⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.`}
                 </div>
 
                 <div class="text-[10px] text-gray-400 flex justify-between">
@@ -793,31 +815,35 @@ Notice: Insurance claim pending authorization with BCBS.`;
               </div>
             </div>
 
-            <!-- FIXED BOTTOM: SINGLE CONSOLIDATED RELEASE CONTROL -->
-            <div class="flex flex-col items-center w-full shrink-0 pb-1">
-              <div class="relative w-20 h-20 flex items-center justify-center">
-                <svg class="pointer-events-none w-20 h-20 absolute transform -rotate-90 z-0">
-                  <circle cx="40" cy="40" r="26" stroke="#374151" stroke-width="5" fill="transparent" />
-                  <circle id="hold-progress-ring" cx="40" cy="40" r="26" stroke="#B3261E" stroke-width="5" fill="transparent"
-                    stroke-dasharray="163" stroke-dashoffset="163" stroke-linecap="round" class="transition-all duration-75" />
+            <!-- ENLARGED PRESS & HOLD RELEASE BUTTON DIRECTLY UNDER AUDIT BOX -->
+            <div class="flex flex-col items-center w-full shrink-0 pt-1">
+              <div class="relative w-28 h-28 flex items-center justify-center">
+                <svg class="pointer-events-none w-28 h-28 absolute transform -rotate-90 z-0" viewBox="0 0 112 112">
+                  <circle cx="56" cy="56" r="46" stroke="#374151" stroke-width="6" fill="transparent" />
+                  <circle id="hold-progress-ring" cx="56" cy="56" r="46" stroke="#B3261E" stroke-width="6" fill="transparent"
+                    stroke-dasharray="289" stroke-dashoffset="289" stroke-linecap="round" class="transition-all duration-75" />
                 </svg>
 
                 ${gatePassed ? `
-                  <button id="btn-hold-release" tabindex="0" class="stamp-button z-10 w-14 h-14 rounded-full flex flex-col items-center justify-center text-black font-black uppercase text-[9px] cursor-pointer outline-none select-none active:scale-95 transition-transform shadow-lg">
-                    <span id="stamp-label-1">PRESS</span>
-                    <span id="stamp-label-2">& HOLD</span>
+                  <button id="btn-hold-release" tabindex="0" class="stamp-button z-10 w-20 h-20 rounded-full flex flex-col items-center justify-center text-black font-black uppercase cursor-pointer outline-none select-none active:scale-95 transition-transform shadow-xl">
+                    <span id="stamp-label-1" class="text-xs font-black tracking-wider">PRESS</span>
+                    <span id="stamp-label-2" class="text-[10px] font-bold">& HOLD</span>
                   </button>
                 ` : `
-                  <button id="btn-hold-release" disabled class="stamp-button z-10 w-14 h-14 rounded-full flex flex-col items-center justify-center text-gray-800 font-black uppercase text-[9px] cursor-not-allowed opacity-60 grayscale border border-dashed border-gray-600 outline-none select-none">
-                    <span id="stamp-label-1">LOCKED</span>
-                    <span id="stamp-label-2">REVIEW</span>
+                  <button id="btn-hold-release" disabled class="stamp-button z-10 w-20 h-20 rounded-full flex flex-col items-center justify-center text-gray-800 font-black uppercase cursor-not-allowed opacity-60 grayscale border border-dashed border-gray-600 outline-none select-none">
+                    <span id="stamp-label-1" class="text-xs font-black">LOCKED</span>
+                    <span id="stamp-label-2" class="text-[10px] font-bold">REVIEW</span>
                   </button>
                 `}
               </div>
 
-              <span class="text-[9px] ${gatePassed ? 'text-gray-400' : 'text-amber-400 font-bold'} font-mono mt-1 text-center leading-tight">
+              <span class="text-[10px] ${gatePassed ? 'text-gray-300' : 'text-amber-400 font-bold'} font-mono mt-2 text-center leading-tight">
                 ${gatePassed ? 'Hold 0.5s to Authorize<br/>(or double-click to stamp)' : 'Resolve flagged items<br/>to unlock release'}
               </span>
+            </div>
+
+            <div class="mt-auto pt-2 text-[8px] text-gray-500 font-mono text-center border-t border-gray-800 w-full shrink-0">
+              🔒 Zero Raw PII Leaves Device
             </div>
           </section>
 
@@ -839,12 +865,12 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 <div class="flex justify-between items-center text-[10px] font-mono text-gray-400 mb-1 shrink-0">
                   <span>WHAT LEAVES THE DEVICE (Sanitized Document Only):</span>
                   ${gatePassed ? `
-                    <span class="text-emerald-400 font-bold text-[10px]">✓ Gate Cleared: ${this.vault.size()} masked, 0 flagged for review</span>
+                    <span class="text-emerald-400 font-bold text-[10px]">✓ All detected secrets masked. 0 items need review.</span>
                   ` : `
-                    <span class="text-amber-400 font-bold text-[10px]">⚠️ ${unreviewedCount} item(s) need review</span>
+                    <span class="text-amber-400 font-bold text-[10px]">⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.</span>
                   `}
                 </div>
-                <div class="flex-1 w-full bg-[#111620] text-gray-300 font-mono text-xs p-2.5 rounded border border-gray-800 overflow-y-auto leading-relaxed select-all">
+                <div class="flex-1 w-full bg-[#111620] text-gray-300 font-mono text-xs p-2.5 rounded border border-gray-800 overflow-y-auto leading-relaxed select-all whitespace-pre-wrap" style="white-space: pre-wrap;">
                   ${this.maskedText || '<span class="text-gray-600 italic">Awaiting document intake scan...</span>'}
                 </div>
               </div>
@@ -852,15 +878,24 @@ Notice: Insurance claim pending authorization with BCBS.`;
               <!-- UNSEALED REASONING SYNTHESIS / ANSWER (INNER SCROLLABLE PANEL 2) -->
               <div class="flex flex-col flex-1 min-h-0">
                 <div class="flex justify-between items-center text-[10px] font-mono text-amber-300 mb-1 shrink-0">
-                  <span class="flex items-center space-x-1">
-                    <span>${this.unsealResult?.hasGenericStandIns ? '⚠️' : '🛡️'}</span>
-                    <span class="font-bold">${this.unsealResult?.hasGenericStandIns ? 'STAND-IN WARNING' : 'UNSEALED FINAL SYNTHESIS'}</span>
-                    <span class="text-gray-400 font-normal">(${this.unsealResult?.hasGenericStandIns ? 'Generic words detected' : 'Real Values Restored Locally'}):</span>
-                  </span>
-                  <span class="text-gray-400 text-[9px]">Wax Seals Cracked On-Device</span>
+                  ${(this.unsealedResponse || this.cloudResponse) ? `
+                    <span class="flex items-center space-x-1">
+                      <span>${this.unsealResult?.hasGenericStandIns ? '⚠️' : '🛡️'}</span>
+                      <span class="font-bold">${this.unsealResult?.hasGenericStandIns ? 'STAND-IN WARNING' : 'UNSEALED FINAL SYNTHESIS'}</span>
+                      <span class="text-gray-400 font-normal">(${this.unsealResult?.hasGenericStandIns ? 'Generic words detected' : 'Real Values Restored Locally'}):</span>
+                    </span>
+                    <span class="text-gray-400 text-[9px]">Wax Seals Cracked On-Device</span>
+                  ` : `
+                    <span class="flex items-center space-x-1 text-gray-400">
+                      <span>⏳</span>
+                      <span class="font-bold text-gray-300">Waiting for release</span>
+                    </span>
+                    <span class="text-gray-500 text-[9px]">Quarantined On-Device</span>
+                  `}
                 </div>
                 <div id="oracle-streaming-content" class="flex-1 min-h-0 w-full bg-[#0D1117] text-white text-xs p-3 rounded border border-gray-700 overflow-y-auto leading-relaxed select-text">
                   ${(this.unsealedResponse || this.cloudResponse) ? 
+                    renderUnsealedOutput(this.unsealedResponse || this.cloudResponse, currentCase.id, this.unsealResult) : `
                     renderUnsealedOutput(this.unsealedResponse || this.cloudResponse, currentCase.id, this.unsealResult) : `
                     <div class="p-2.5 bg-[#121620] border border-gray-700/80 rounded space-y-2 font-sans">
                       <div class="flex items-center justify-between border-b border-gray-700/60 pb-1.5">
@@ -1093,6 +1128,10 @@ Notice: Insurance claim pending authorization with BCBS.`;
     document.getElementById('toggle-plain-btn')?.addEventListener('click', () => {
       this.plainMode = !this.plainMode;
       this.render();
+    });
+
+    document.getElementById('btn-reset-demo')?.addEventListener('click', () => {
+      this.resetDemo();
     });
 
     document.getElementById('btn-open-ledger')?.addEventListener('click', () => {

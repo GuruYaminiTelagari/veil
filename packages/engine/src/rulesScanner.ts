@@ -159,23 +159,48 @@ export function scanWithRules(text: string): SensitiveSpan[] {
     addSpan(match.index, match.index + match[0].length, match[0], 'ID', 0.98);
   }
 
-  // 9. Facilities, Organizations, and Clinics
-  // Matches: Metropolitan General Health System, Metro Health North, Apex Dynamics Inc., etc.
-  const facilityRegex = /\b(?:[A-Z][A-Za-z0-9&'.-]+(?:\s+[A-Z][A-Za-z0-9&'.-]+)*\s+(?:Health(?:\s+(?:System|Systems|Network|Center|Group))?|Hospital(?:\s+(?:North|South|East|West|Central))?|Clinic(?:\s+(?:North|South|East|West|Central))?|Systems|System|Medical Center|Laboratory|Dynamics Inc\.|Dynamics|Capital|Ventures|Financial Group)(?:\s+(?:North|South|East|West|Central|Main|Plaza|Branch))?)\b/g;
+  // 9. Facilities, Organizations, Clinics, and Header Organizations
+  // Matches: METROPOLITAN GENERAL HEALTH SYSTEM, Metro Health North, MERIDIAN PACIFIC FINANCIAL GROUP, Apex Dynamics Inc., etc.
+  const facilityRegex = /\b(?:[A-Za-z0-9&'.-]+(?:[ \t]+[A-Za-z0-9&'.-]+)*[ \t]+(?:Health(?:[ \t]+(?:System|Systems|Network|Center|Group))?|HEALTH(?:[ \t]+(?:SYSTEM|SYSTEMS|NETWORK|CENTER|GROUP))?|Hospital|HOSPITAL|Clinic|CLINIC|Medical Center|MEDICAL CENTER|Laboratory|LABORATORY|Laboratories|LABORATORIES|Systems|SYSTEMS|System|SYSTEM|Dynamics Inc\.|DYNAMICS INC\.|Dynamics|DYNAMICS|Capital|CAPITAL|Ventures|VENTURES|Financial Group|FINANCIAL GROUP|GROUP)(?:[ \t]+(?:North|South|East|West|Central|Main|Plaza|Branch|NORTH|SOUTH|EAST|WEST|CENTRAL))?)\b/g;
   while ((match = facilityRegex.exec(text)) !== null) {
     const matchedText = match[0];
-    if (!NON_ENTITY_VOCABULARY.has(matchedText)) {
+    if (!NON_ENTITY_VOCABULARY.has(matchedText) && matchedText.length >= 4) {
       addSpan(match.index, match.index + matchedText.length, matchedText, 'ORG', 0.95);
     }
   }
 
   // Also match labeled facility context (e.g. "FACILITY: Metro Health North")
-  const labeledFacilityRegex = /\bFACILITY:\s*([A-Z][A-Za-z0-9&'.-]+(?:\s+[A-Z][A-Za-z0-9&'.-]+)*)\b/g;
+  const labeledFacilityRegex = /\bFACILITY:\s*([A-Za-z0-9&'.-]+(?:[ \t]+[A-Za-z0-9&'.-]+)*?)(?=[ \t]+(?:in\s+|at\s+|[A-Z\s]+:|\n|$))/gi;
   while ((match = labeledFacilityRegex.exec(text)) !== null) {
     const full = match[0];
-    const val = match[1];
-    const idx = match.index + full.indexOf(val);
-    addSpan(idx, idx + val.length, val, 'ORG', 0.98);
+    const val = match[1].trim();
+    if (val && !NON_ENTITY_VOCABULARY.has(val)) {
+      const idx = match.index + full.indexOf(val);
+      addSpan(idx, idx + val.length, val, 'ORG', 0.98);
+    }
+  }
+
+  // Also match document header organization names (e.g., first 2 lines before dividers)
+  const headerLines = text.split('\n').slice(0, 2);
+  let lineOffset = 0;
+  for (const line of headerLines) {
+    const trimmed = line.trim();
+    if (
+      trimmed.length >= 6 &&
+      trimmed.length <= 60 &&
+      !trimmed.includes(':') &&
+      !trimmed.includes('—') &&
+      !trimmed.startsWith('=') &&
+      !trimmed.startsWith('-') &&
+      !/\b(?:RECORD|AGREEMENT|REPORT|NOTICE|DISPUTE|SERVICES)\b/i.test(trimmed) &&
+      /\b(?:HEALTH|HOSPITAL|CLINIC|MEDICAL|SYSTEM|SYSTEMS|GROUP|FINANCIAL|DYNAMICS|LABORATORY|COMPANY)\b/i.test(trimmed)
+    ) {
+      const idx = text.indexOf(trimmed, lineOffset);
+      if (idx !== -1) {
+        addSpan(idx, idx + trimmed.length, trimmed, 'ORG', 0.96);
+      }
+    }
+    lineOffset += line.length + 1;
   }
 
   // 10. URLs

@@ -4,6 +4,7 @@ import {
   LocalVault,
   scanWithRules,
   maskText,
+  deduplicateAndMergeSpans,
   unsealResponse,
   auditOutboundPayload,
   sealAndAuthorizePayload,
@@ -246,6 +247,37 @@ test('Property 11: Facility Classifier & Adjacent Token Merging — "Metro Healt
 
   // Verify that "Metro Health North" was NOT split or classified as PERSON
   const personSpans = maskRes.spans.filter(s => s.type === 'PERSON');
-  const badPerson = personSpans.find(s => s.text.includes('Health'));
-  assert.strictEqual(badPerson, undefined, 'Facility must never be classified as PERSON');
+  const badPerson = personSpans.find(s => s.text.includes('Health') || s.text.includes('Metro'));
+  assert.strictEqual(badPerson, undefined, 'Facility words must never be classified as PERSON');
+
+  // Test overlapping entity spans: "Metro", "Metro Health", and "Metro Health North"
+  // Even if "Metro" was falsely tagged as PERSON by a rogue heuristic
+  const overlappingSpans = [
+    { start: 64, end: 69, text: 'Metro', type: 'PERSON' as const, confidence: 0.8 },
+    { start: 64, end: 76, text: 'Metro Health', type: 'ORG' as const, confidence: 0.9 },
+    { start: 64, end: 82, text: 'Metro Health North', type: 'ORG' as const, confidence: 0.98 }
+  ];
+  const merged = deduplicateAndMergeSpans(overlappingSpans, text);
+  assert.strictEqual(merged.length, 1, 'Overlapping spans must merge into exactly one span');
+  assert.strictEqual(merged[0].text, 'Metro Health North');
+  assert.strictEqual(merged[0].type, 'ORG');
+});
+
+test('Property 12: Document Header Organization Masked in Strict Mode', () => {
+  const doc = `METROPOLITAN GENERAL HEALTH SYSTEM
+CLINICAL LABORATORY SERVICES — CONFIDENTIAL PATIENT RECORD
+================================================================================
+PATIENT NAME: Eleanor Vance                 DOB: 04/18/1982`;
+
+  const spans = scanWithRules(doc);
+  const vault = new LocalVault();
+  const maskRes = maskText(doc, spans, vault, 'Strict');
+
+  const headerOrgSpan = maskRes.spans.find(s => s.text === 'METROPOLITAN GENERAL HEALTH SYSTEM');
+  assert.ok(headerOrgSpan, 'Must detect document header organization span');
+  assert.strictEqual(headerOrgSpan.type, 'ORG');
+
+  // Verify that in Strict mode, METROPOLITAN GENERAL HEALTH SYSTEM is masked with an ORG codename
+  assert.ok(!maskRes.maskedText.includes('METROPOLITAN GENERAL HEALTH SYSTEM'), 'Header organization must be masked in Strict mode');
+  assert.ok(maskRes.maskedText.includes('ORG_'), 'Header must contain assigned ORG codename');
 });

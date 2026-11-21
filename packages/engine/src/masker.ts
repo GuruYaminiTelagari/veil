@@ -32,17 +32,19 @@ export function filterSpansByDial(spans: SensitiveSpan[], dial: SensitivityDial)
   return spans.filter(s => directIdentifiers.has(s.type) || s.isUserAdded);
 }
 
+const FACILITY_WORDS_PATTERN = /\b(?:Health|Hospital|Clinic|Systems?|Medical|Center|Laboratory|Laboratories|Metro|Metropolitan|General|Care|Infirmary|Pharmacy|Dynamics|Ventures|Capital|Financial|Group|Corporation|Corp|LLC|Inc)\b/i;
+
 /**
  * Removes overlapping spans, prioritizing longer spans and higher confidence.
- * Merges adjacent tokens (e.g. "Metro Health" + "North" into "Metro Health North").
- * Enforces ORG classification for facility names with words like Health, Hospital, Clinic, Systems.
+ * Merges adjacent tokens (e.g. "Metro", "Metro Health", and "Metro Health North" into one ORG span).
+ * Enforces ORG classification for facility names and keywords (never tag facility words as PERSON).
  */
-export function deduplicateAndMergeSpans(spans: SensitiveSpan[]): SensitiveSpan[] {
+export function deduplicateAndMergeSpans(spans: SensitiveSpan[], originalText?: string): SensitiveSpan[] {
   if (spans.length === 0) return [];
 
-  // Enforce ORG classification for any span containing facility keywords
+  // Enforce ORG classification for any span containing facility keywords (never tag facility words as PERSON)
   const normalizedSpans = spans.map(s => {
-    if (/\b(?:Health|Hospital|Clinic|Systems?|Medical Center|Laboratory)\b/i.test(s.text)) {
+    if (FACILITY_WORDS_PATTERN.test(s.text)) {
       return { ...s, type: 'ORG' as EntityType };
     }
     return { ...s };
@@ -64,32 +66,60 @@ export function deduplicateAndMergeSpans(spans: SensitiveSpan[]): SensitiveSpan[
 
     const prev = merged[merged.length - 1];
 
-    // Check if current span overlaps with previous span
-    if (span.start < prev.end) {
-      // Overlap: keep the one with higher confidence or longer reach
-      if (span.end > prev.end) {
-        if (prev.type === 'ORG' && (span.type === 'ORG' || /^(?:North|South|East|West|Central)$/i.test(span.text))) {
-          // Merge overlapping/extending facility tokens
-          prev.end = span.end;
-          prev.text = span.text.length > prev.text.length ? span.text : prev.text;
-        } else if (span.confidence > prev.confidence) {
-          merged[merged.length - 1] = { ...span };
-        }
+    // Case 1: Current span is completely inside previous span (e.g. prev is "Metro Health North", span is "Metro" or "Metro Health")
+    if (span.start >= prev.start && span.end <= prev.end) {
+      if (span.type === 'ORG') {
+        prev.type = 'ORG';
       }
-    } else if (span.start === prev.end || span.start === prev.end + 1) {
-      // Adjacent tokens: merge if both are ORG or if prev is ORG and current is a facility modifier (e.g. "Metro Health" + "North")
+      continue;
+    }
+
+    // Case 2: Overlapping span (starts before prev.end and extends past prev.end on the same line)
+    if (span.start < prev.end && span.end > prev.end) {
+      const isSameLine = originalText ? !originalText.slice(prev.start, span.end).includes('\n') : true;
       if (
-        (prev.type === 'ORG' && span.type === 'ORG') ||
-        (prev.type === 'ORG' && /^(?:North|South|East|West|Central|Systems?|System|Clinic|Hospital|Center)$/i.test(span.text))
+        isSameLine &&
+        (prev.type === 'ORG' ||
+        span.type === 'ORG' ||
+        prev.type === span.type ||
+        FACILITY_WORDS_PATTERN.test(span.text) ||
+        FACILITY_WORDS_PATTERN.test(prev.text))
       ) {
         prev.end = span.end;
-        prev.text = `${prev.text} ${span.text}`.trim();
-      } else {
-        merged.push({ ...span });
+        prev.type = 'ORG';
+        if (originalText && originalText.length >= prev.end) {
+          prev.text = originalText.slice(prev.start, prev.end);
+        } else {
+          prev.text = span.text.length > prev.text.length ? span.text : `${prev.text} ${span.text}`.trim();
+        }
+      } else if (span.confidence > prev.confidence) {
+        merged[merged.length - 1] = { ...span };
       }
-    } else {
-      merged.push({ ...span });
+      continue;
     }
+
+    // Case 3: Adjacent tokens on the SAME line (e.g. "Metro Health" + "North" separated by space or hyphen)
+    if (span.start === prev.end || span.start === prev.end + 1) {
+      const charBetween = originalText && prev.end < originalText.length ? originalText[prev.end] : ' ';
+      const isSameLine = charBetween !== '\n' && charBetween !== '\r';
+      const isFacilityModifier = /^(?:North|South|East|West|Central|Main|Plaza|Branch|System|Systems|Center|Clinic|Hospital|Health|Group|Inc|LLC)$/i.test(span.text);
+      if (
+        isSameLine &&
+        ((prev.type === 'ORG' && (span.type === 'ORG' || isFacilityModifier)) ||
+        (span.type === 'ORG' && (prev.type === 'ORG' || FACILITY_WORDS_PATTERN.test(prev.text))))
+      ) {
+        prev.end = span.end;
+        prev.type = 'ORG';
+        if (originalText && originalText.length >= prev.end) {
+          prev.text = originalText.slice(prev.start, prev.end);
+        } else {
+          prev.text = `${prev.text} ${span.text}`.trim();
+        }
+        continue;
+      }
+    }
+
+    merged.push({ ...span });
   }
 
   // De-duplicate identical spans (exact same start and end)
@@ -170,7 +200,7 @@ export function maskText(
   dial: SensitivityDial = 'Strict'
 ): MaskResult {
   const filtered = filterSpansByDial(rawSpans, dial);
-  const cleanSpans = deduplicateAndMergeSpans(filtered);
+  const cleanSpans = deduplicateAndMergeSpans(filtered, originalText);
 
   // Assign stable codenames in the vault
   for (const span of cleanSpans) {

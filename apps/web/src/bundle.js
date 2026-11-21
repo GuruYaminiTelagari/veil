@@ -144,23 +144,47 @@ export function scanWithRules(text) {
     addSpan(match.index, match.index + match[0].length, match[0], 'ID', 0.98);
   }
 
-  // Facilities, Organizations, and Clinics
-  const labeledFacilityRegex = /\bFACILITY\s*[:#]\s*([A-Za-z0-9\s]+?)(?=(?:\s+[A-Z\s]+:|\n|$))/gi;
+  // Facilities, Organizations, Clinics, and Header Organizations
+  const facilityRegex = /\b(?:[A-Za-z0-9&'.-]+(?:[ \t]+[A-Za-z0-9&'.-]+)*[ \t]+(?:Health(?:[ \t]+(?:System|Systems|Network|Center|Group))?|HEALTH(?:[ \t]+(?:SYSTEM|SYSTEMS|NETWORK|CENTER|GROUP))?|Hospital|HOSPITAL|Clinic|CLINIC|Medical Center|MEDICAL CENTER|Laboratory|LABORATORY|Laboratories|LABORATORIES|Systems|SYSTEMS|System|SYSTEM|Dynamics Inc\.|DYNAMICS INC\.|Dynamics|DYNAMICS|Capital|CAPITAL|Ventures|VENTURES|Financial Group|FINANCIAL GROUP|GROUP)(?:[ \t]+(?:North|South|East|West|Central|Main|Plaza|Branch|NORTH|SOUTH|EAST|WEST|CENTRAL))?)\b/g;
+  while ((match = facilityRegex.exec(text)) !== null) {
+    const matchedText = match[0];
+    if (!NON_ENTITY_VOCABULARY.has(matchedText) && matchedText.length >= 4) {
+      addSpan(match.index, match.index + matchedText.length, matchedText, 'ORG', 0.95);
+    }
+  }
+
+  // Also match labeled facility context (e.g. "FACILITY: Metro Health North")
+  const labeledFacilityRegex = /\bFACILITY:\s*([A-Za-z0-9&'.-]+(?:[ \t]+[A-Za-z0-9&'.-]+)*?)(?=[ \t]+(?:in\s+|at\s+|[A-Z\s]+:|\n|$))/gi;
   while ((match = labeledFacilityRegex.exec(text)) !== null) {
-    const fullMatch = match[0];
+    const full = match[0];
     const val = match[1].trim();
     if (val && !NON_ENTITY_VOCABULARY.has(val)) {
-      const idx = match.index + fullMatch.indexOf(val);
+      const idx = match.index + full.indexOf(val);
       addSpan(idx, idx + val.length, val, 'ORG', 0.98);
     }
   }
 
-  const facilityRegex = /\b(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+(?:Health System|Health North|Health South|Health East|Health West|Health|Hospital|Clinic|Medical Center|Medical North|Medical South|Laboratory|Systems|System|Dynamics Inc\.|Dynamics|Capital|Ventures|Financial Group))\b/g;
-  while ((match = facilityRegex.exec(text)) !== null) {
-    const matchedText = match[0];
-    if (!NON_ENTITY_VOCABULARY.has(matchedText)) {
-      addSpan(match.index, match.index + matchedText.length, matchedText, 'ORG', 0.92);
+  // Also match document header organization names (e.g., first 2 lines before dividers)
+  const headerLines = text.split('\n').slice(0, 2);
+  let lineOffset = 0;
+  for (const line of headerLines) {
+    const trimmed = line.trim();
+    if (
+      trimmed.length >= 6 &&
+      trimmed.length <= 60 &&
+      !trimmed.includes(':') &&
+      !trimmed.includes('—') &&
+      !trimmed.startsWith('=') &&
+      !trimmed.startsWith('-') &&
+      !/\b(?:RECORD|AGREEMENT|REPORT|NOTICE|DISPUTE|SERVICES)\b/i.test(trimmed) &&
+      /\b(?:HEALTH|HOSPITAL|CLINIC|MEDICAL|SYSTEM|SYSTEMS|GROUP|FINANCIAL|DYNAMICS|LABORATORY|COMPANY)\b/i.test(trimmed)
+    ) {
+      const idx = text.indexOf(trimmed, lineOffset);
+      if (idx !== -1) {
+        addSpan(idx, idx + trimmed.length, trimmed, 'ORG', 0.96);
+      }
     }
+    lineOffset += line.length + 1;
   }
 
   // URLs
@@ -277,12 +301,14 @@ export function filterSpansByDial(spans, dial) {
   return spans.filter(s => directIdentifiers.has(s.type) || s.isUserAdded);
 }
 
-export function deduplicateAndMergeSpans(spans) {
+const FACILITY_WORDS_PATTERN = /\b(?:Health|Hospital|Clinic|Systems?|Medical|Center|Laboratory|Laboratories|Metro|Metropolitan|General|Care|Infirmary|Pharmacy|Dynamics|Ventures|Capital|Financial|Group|Corporation|Corp|LLC|Inc)\b/i;
+
+export function deduplicateAndMergeSpans(spans, originalText) {
   if (spans.length === 0) return [];
 
-  // Enforce ORG classification for any span containing facility keywords
+  // Enforce ORG classification for any span containing facility keywords (never tag facility words as PERSON)
   const normalizedSpans = spans.map(s => {
-    if (/\b(?:Health|Hospital|Clinic|Systems?|Medical Center|Laboratory)\b/i.test(s.text)) {
+    if (FACILITY_WORDS_PATTERN.test(s.text)) {
       return { ...s, type: 'ORG' };
     }
     return { ...s };
@@ -304,28 +330,60 @@ export function deduplicateAndMergeSpans(spans) {
 
     const prev = merged[merged.length - 1];
 
-    if (span.start < prev.end) {
-      if (span.end > prev.end) {
-        if (prev.type === 'ORG' && (span.type === 'ORG' || /^(?:North|South|East|West|Central)$/i.test(span.text))) {
-          prev.end = span.end;
-          prev.text = span.text.length > prev.text.length ? span.text : prev.text;
-        } else if (span.confidence > prev.confidence) {
-          merged[merged.length - 1] = { ...span };
-        }
+    // Case 1: Current span is completely inside previous span (e.g. prev is "Metro Health North", span is "Metro" or "Metro Health")
+    if (span.start >= prev.start && span.end <= prev.end) {
+      if (span.type === 'ORG') {
+        prev.type = 'ORG';
       }
-    } else if (span.start === prev.end || span.start === prev.end + 1) {
+      continue;
+    }
+
+    // Case 2: Overlapping span (starts before prev.end and extends past prev.end on the same line)
+    if (span.start < prev.end && span.end > prev.end) {
+      const isSameLine = originalText ? !originalText.slice(prev.start, span.end).includes('\n') : true;
       if (
-        (prev.type === 'ORG' && span.type === 'ORG') ||
-        (prev.type === 'ORG' && /^(?:North|South|East|West|Central|Systems?|System|Clinic|Hospital|Center)$/i.test(span.text))
+        isSameLine &&
+        (prev.type === 'ORG' ||
+        span.type === 'ORG' ||
+        prev.type === span.type ||
+        FACILITY_WORDS_PATTERN.test(span.text) ||
+        FACILITY_WORDS_PATTERN.test(prev.text))
       ) {
         prev.end = span.end;
-        prev.text = `${prev.text} ${span.text}`.trim();
-      } else {
-        merged.push({ ...span });
+        prev.type = 'ORG';
+        if (originalText && originalText.length >= prev.end) {
+          prev.text = originalText.slice(prev.start, prev.end);
+        } else {
+          prev.text = span.text.length > prev.text.length ? span.text : `${prev.text} ${span.text}`.trim();
+        }
+      } else if (span.confidence > prev.confidence) {
+        merged[merged.length - 1] = { ...span };
       }
-    } else {
-      merged.push({ ...span });
+      continue;
     }
+
+    // Case 3: Adjacent tokens on the SAME line (e.g. "Metro Health" + "North" separated by space or hyphen)
+    if (span.start === prev.end || span.start === prev.end + 1) {
+      const charBetween = originalText && prev.end < originalText.length ? originalText[prev.end] : ' ';
+      const isSameLine = charBetween !== '\n' && charBetween !== '\r';
+      const isFacilityModifier = /^(?:North|South|East|West|Central|Main|Plaza|Branch|System|Systems|Center|Clinic|Hospital|Health|Group|Inc|LLC)$/i.test(span.text);
+      if (
+        isSameLine &&
+        ((prev.type === 'ORG' && (span.type === 'ORG' || isFacilityModifier)) ||
+        (span.type === 'ORG' && (prev.type === 'ORG' || FACILITY_WORDS_PATTERN.test(prev.text))))
+      ) {
+        prev.end = span.end;
+        prev.type = 'ORG';
+        if (originalText && originalText.length >= prev.end) {
+          prev.text = originalText.slice(prev.start, prev.end);
+        } else {
+          prev.text = `${prev.text} ${span.text}`.trim();
+        }
+        continue;
+      }
+    }
+
+    merged.push({ ...span });
   }
 
   // De-duplicate identical spans (exact same start and end)
@@ -371,7 +429,7 @@ export function assessSensitivity(originalText, maskedSpans, dial) {
 
 export function maskText(originalText, rawSpans, vault, dial = 'Strict') {
   const filtered = filterSpansByDial(rawSpans, dial);
-  const cleanSpans = deduplicateAndMergeSpans(filtered);
+  const cleanSpans = deduplicateAndMergeSpans(filtered, originalText);
 
   for (const span of cleanSpans) {
     span.codename = vault.getOrAssignCodename(span.text, span.type);
@@ -831,8 +889,16 @@ export class BrainOrchestrator {
     let match;
     while ((match = nameRegex.exec(rawText)) !== null) {
       const text = match[0];
-      // Filter out generic headers, table vocabulary, and clinical terminology
-      if (!NON_ENTITY_VOCABULARY.has(text) && !/\b(?:Description|Interval|Value|Blood|Panel|Services|Agreement|Notice|Impression|Record|System|North|South|East|West|Glucose|Normal|Flag)\b/i.test(text)) {
+      // Classify facilities and organizations as ORG; never tag facility words as PERSON
+      if (/\b(?:Health|Hospital|Clinic|Systems?|Medical|Laboratory|Laboratories|Center|Care|Infirmary|Metro|Metropolitan|General|Pharmacy|Dynamics|Ventures|Capital|Financial|Group|Corporation|Inc|Corp|LLC)\b/i.test(text)) {
+        modelSpans.push({
+          text,
+          type: 'ORG',
+          confidence: 0.92,
+          start: match.index,
+          end: match.index + text.length
+        });
+      } else if (!NON_ENTITY_VOCABULARY.has(text) && !/\b(?:Description|Interval|Value|Blood|Panel|Services|Agreement|Notice|Impression|Record|System|North|South|East|West|Glucose|Normal|Flag)\b/i.test(text)) {
         modelSpans.push({
           text,
           type: 'PERSON',
@@ -2033,7 +2099,7 @@ Amount Due: $1,420.00 USD`;
     const ring = document.getElementById('hold-progress-ring');
     const btn = document.getElementById('btn-hold-release');
     if (ring) {
-      const offset = 163 - (163 * this.holdProgress) / 100;
+      const offset = 289 - (289 * this.holdProgress) / 100;
       ring.setAttribute('stroke-dashoffset', offset.toString());
     }
     if (btn) {
@@ -2150,6 +2216,24 @@ Amount Due: $1,420.00 USD`;
     if (el) el.textContent = this.cloudResponse;
   }
 
+  resetDemo() {
+    this.receiptHistory = [];
+    this.pouchQueue = [];
+    try {
+      localStorage.removeItem('veil_receipt_history');
+      localStorage.removeItem('veil_pouch_queue');
+    } catch {}
+    this.activeReceipt = null;
+    this.cloudResponse = '';
+    this.unsealedResponse = '';
+    this.unsealResult = null;
+    this.holdProgress = 0;
+    this.isReleasing = false;
+    this.approvedTokens.clear();
+    this.loadCaseFile(0);
+    sound.playPouchSwoosh();
+  }
+
   bindEvents() {
     window.addEventListener('pointerup', () => {
       if (this.isReleasing) this.cancelHoldToRelease();
@@ -2200,6 +2284,10 @@ Amount Due: $1,420.00 USD`;
             <button id="toggle-sound-btn" class="px-2 py-1 rounded border border-gray-700 hover:bg-gray-800 transition cursor-pointer flex items-center space-x-1">
               ${this.soundEnabled ? ICONS.soundOn : ICONS.soundOff}
               <span>${this.soundEnabled ? 'ON' : 'OFF'}</span>
+            </button>
+            <button id="btn-reset-demo" class="px-2.5 py-1 rounded border border-rose-800/80 bg-rose-950/60 hover:bg-rose-900 text-rose-200 font-bold flex items-center space-x-1 transition cursor-pointer shadow-sm" title="Clear ledger & pouch, reset demo to pristine state for recording">
+              <span>↺</span>
+              <span>Reset Demo</span>
             </button>
             <button id="toggle-plain-btn" class="px-2 py-1 rounded border border-gray-700 hover:bg-gray-800 transition cursor-pointer">
               ${this.plainMode ? 'Plain' : 'Noir'}
@@ -2391,9 +2479,9 @@ Amount Due: $1,420.00 USD`;
           </section>
 
           <!-- ROOM 2: CUSTOMS GATE (PERMANENTLY VISIBLE, FIXED LAYOUT) -->
-          <section class="col-span-2 bg-[#121620] border-r border-gray-800 p-3 flex flex-col justify-between items-center text-center h-full min-h-0 overflow-hidden shrink-0">
+          <section class="col-span-2 bg-[#121620] border-r border-gray-800 p-3 flex flex-col justify-start items-center text-center h-full min-h-0 overflow-hidden shrink-0 space-y-2.5">
             <!-- TOP: HEADER & LIVE BRAIN METER -->
-            <div class="w-full space-y-2 shrink-0">
+            <div class="w-full space-y-1.5 shrink-0">
               <div class="pb-1.5 border-b border-gray-700 w-full">
                 <div class="text-[11px] font-bold tracking-widest text-amber-400 uppercase font-mono">CUSTOMS GATE</div>
                 <div class="text-[9px] text-gray-400 font-sans">Nothing leaves without your approval</div>
@@ -2407,8 +2495,8 @@ Amount Due: $1,420.00 USD`;
               </div>
             </div>
 
-            <!-- MIDDLE: GATE AUDIT STATUS (FIXED IN VIEW) -->
-            <div class="w-full my-auto py-2 shrink-0">
+            <!-- GATE AUDIT STATUS BOX -->
+            <div class="w-full shrink-0">
               <div class="bg-[#181E29] p-2.5 rounded border border-gray-800 text-left text-xs font-mono space-y-1.5 w-full">
                 <div class="flex items-center justify-between pb-1 border-b border-gray-700">
                   <span class="text-[10px] text-gray-400 font-bold uppercase">Gate Audit:</span>
@@ -2425,7 +2513,7 @@ Amount Due: $1,420.00 USD`;
                 </div>
 
                 <div class="text-[10px] font-mono ${gatePassed ? 'text-emerald-400' : 'text-amber-300'} font-bold leading-tight">
-                  ${gatePassed ? '✓ 0 known secrets, 0 items need review' : `⚠️ 0 known secrets, ${unreviewedCount} item(s) need review`}
+                  ${gatePassed ? '✓ All detected secrets masked. 0 items need review.' : `⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.`}
                 </div>
 
                 <div class="text-[10px] text-gray-400 flex justify-between">
@@ -2464,31 +2552,35 @@ Amount Due: $1,420.00 USD`;
               </div>
             </div>
 
-            <!-- FIXED BOTTOM: SINGLE CONSOLIDATED RELEASE CONTROL -->
-            <div class="flex flex-col items-center w-full shrink-0 pb-1">
-              <div class="relative w-20 h-20 flex items-center justify-center">
-                <svg class="pointer-events-none w-20 h-20 absolute transform -rotate-90 z-0">
-                  <circle cx="40" cy="40" r="26" stroke="#374151" stroke-width="5" fill="transparent" />
-                  <circle id="hold-progress-ring" cx="40" cy="40" r="26" stroke="#B3261E" stroke-width="5" fill="transparent"
-                    stroke-dasharray="163" stroke-dashoffset="163" stroke-linecap="round" class="transition-all duration-75" />
+            <!-- ENLARGED PRESS & HOLD RELEASE BUTTON DIRECTLY UNDER AUDIT BOX -->
+            <div class="flex flex-col items-center w-full shrink-0 pt-1">
+              <div class="relative w-28 h-28 flex items-center justify-center">
+                <svg class="pointer-events-none w-28 h-28 absolute transform -rotate-90 z-0" viewBox="0 0 112 112">
+                  <circle cx="56" cy="56" r="46" stroke="#374151" stroke-width="6" fill="transparent" />
+                  <circle id="hold-progress-ring" cx="56" cy="56" r="46" stroke="#B3261E" stroke-width="6" fill="transparent"
+                    stroke-dasharray="289" stroke-dashoffset="289" stroke-linecap="round" class="transition-all duration-75" />
                 </svg>
 
                 ${gatePassed ? `
-                  <button id="btn-hold-release" tabindex="0" class="stamp-button z-10 w-14 h-14 rounded-full flex flex-col items-center justify-center text-black font-black uppercase text-[9px] cursor-pointer outline-none select-none active:scale-95 transition-transform shadow-lg">
-                    <span id="stamp-label-1">PRESS</span>
-                    <span id="stamp-label-2">& HOLD</span>
+                  <button id="btn-hold-release" tabindex="0" class="stamp-button z-10 w-20 h-20 rounded-full flex flex-col items-center justify-center text-black font-black uppercase cursor-pointer outline-none select-none active:scale-95 transition-transform shadow-xl">
+                    <span id="stamp-label-1" class="text-xs font-black tracking-wider">PRESS</span>
+                    <span id="stamp-label-2" class="text-[10px] font-bold">& HOLD</span>
                   </button>
                 ` : `
-                  <button id="btn-hold-release" disabled class="stamp-button z-10 w-14 h-14 rounded-full flex flex-col items-center justify-center text-gray-800 font-black uppercase text-[9px] cursor-not-allowed opacity-60 grayscale border border-dashed border-gray-600 outline-none select-none">
-                    <span id="stamp-label-1">LOCKED</span>
-                    <span id="stamp-label-2">REVIEW</span>
+                  <button id="btn-hold-release" disabled class="stamp-button z-10 w-20 h-20 rounded-full flex flex-col items-center justify-center text-gray-800 font-black uppercase cursor-not-allowed opacity-60 grayscale border border-dashed border-gray-600 outline-none select-none">
+                    <span id="stamp-label-1" class="text-xs font-black">LOCKED</span>
+                    <span id="stamp-label-2" class="text-[10px] font-bold">REVIEW</span>
                   </button>
                 `}
               </div>
 
-              <span class="text-[9px] ${gatePassed ? 'text-gray-400' : 'text-amber-400 font-bold'} font-mono mt-1 text-center leading-tight">
+              <span class="text-[10px] ${gatePassed ? 'text-gray-300' : 'text-amber-400 font-bold'} font-mono mt-2 text-center leading-tight">
                 ${gatePassed ? 'Hold 0.5s to Authorize<br/>(or double-click to stamp)' : 'Resolve flagged items<br/>to unlock release'}
               </span>
+            </div>
+
+            <div class="mt-auto pt-2 text-[8px] text-gray-500 font-mono text-center border-t border-gray-800 w-full shrink-0">
+              🔒 Zero Raw PII Leaves Device
             </div>
           </section>
 
@@ -2510,12 +2602,12 @@ Amount Due: $1,420.00 USD`;
                 <div class="flex justify-between items-center text-[10px] font-mono text-gray-400 mb-1 shrink-0">
                   <span>WHAT LEAVES THE DEVICE (Sanitized Document Only):</span>
                   ${gatePassed ? `
-                    <span class="text-emerald-400 font-bold text-[10px]">✓ Gate Cleared: ${this.vault.size()} masked, 0 flagged for review</span>
+                    <span class="text-emerald-400 font-bold text-[10px]">✓ All detected secrets masked. 0 items need review.</span>
                   ` : `
-                    <span class="text-amber-400 font-bold text-[10px]">⚠️ ${unreviewedCount} item(s) need review</span>
+                    <span class="text-amber-400 font-bold text-[10px]">⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.</span>
                   `}
                 </div>
-                <div class="flex-1 w-full bg-[#111620] text-gray-300 font-mono text-xs p-2.5 rounded border border-gray-800 overflow-y-auto leading-relaxed select-all">
+                <div class="flex-1 w-full bg-[#111620] text-gray-300 font-mono text-xs p-2.5 rounded border border-gray-800 overflow-y-auto leading-relaxed select-all whitespace-pre-wrap" style="white-space: pre-wrap;">
                   ${this.maskedText || '<span class="text-gray-600 italic">Awaiting document intake scan...</span>'}
                 </div>
               </div>
@@ -2523,12 +2615,20 @@ Amount Due: $1,420.00 USD`;
               <!-- UNSEALED REASONING SYNTHESIS / ANSWER (INNER SCROLLABLE PANEL 2) -->
               <div class="flex flex-col flex-1 min-h-0">
                 <div class="flex justify-between items-center text-[10px] font-mono text-amber-300 mb-1 shrink-0">
-                  <span class="flex items-center space-x-1">
-                    <span>${this.unsealResult?.hasGenericStandIns ? '⚠️' : '🛡️'}</span>
-                    <span class="font-bold">${this.unsealResult?.hasGenericStandIns ? 'STAND-IN WARNING' : 'UNSEALED FINAL SYNTHESIS'}</span>
-                    <span class="text-gray-400 font-normal">(${this.unsealResult?.hasGenericStandIns ? 'Generic words detected' : 'Real Values Restored Locally'}):</span>
-                  </span>
-                  <span class="text-gray-400 text-[9px]">Wax Seals Cracked On-Device</span>
+                  ${(this.unsealedResponse || this.cloudResponse) ? `
+                    <span class="flex items-center space-x-1">
+                      <span>${this.unsealResult?.hasGenericStandIns ? '⚠️' : '🛡️'}</span>
+                      <span class="font-bold">${this.unsealResult?.hasGenericStandIns ? 'STAND-IN WARNING' : 'UNSEALED FINAL SYNTHESIS'}</span>
+                      <span class="text-gray-400 font-normal">(${this.unsealResult?.hasGenericStandIns ? 'Generic words detected' : 'Real Values Restored Locally'}):</span>
+                    </span>
+                    <span class="text-gray-400 text-[9px]">Wax Seals Cracked On-Device</span>
+                  ` : `
+                    <span class="flex items-center space-x-1 text-gray-400">
+                      <span>⏳</span>
+                      <span class="font-bold text-gray-300">Waiting for release</span>
+                    </span>
+                    <span class="text-gray-500 text-[9px]">Quarantined On-Device</span>
+                  `}
                 </div>
                 <div id="oracle-streaming-content" class="flex-1 min-h-0 w-full bg-[#0D1117] text-white text-xs p-3 rounded border border-gray-700 overflow-y-auto leading-relaxed select-text">
                   ${(this.unsealedResponse || this.cloudResponse) ? 
@@ -2756,6 +2856,10 @@ Amount Due: $1,420.00 USD`;
     document.getElementById('toggle-plain-btn')?.addEventListener('click', () => {
       this.plainMode = !this.plainMode;
       this.render();
+    });
+
+    document.getElementById('btn-reset-demo')?.addEventListener('click', () => {
+      this.resetDemo();
     });
 
     document.getElementById('btn-open-ledger')?.addEventListener('click', () => {
