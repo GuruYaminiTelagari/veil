@@ -1191,15 +1191,37 @@ export class ReceiptBuilder {
   }
 
   build() {
-    let deviceCount = 0;
+    let modelCount = 0;
+    let rulesCount = 0;
     let cloudCount = 0;
+
     for (const step of this.steps) {
-      if (step.brain === 'DEVICE') deviceCount++;
-      else if (step.brain === 'CLOUD') cloudCount++;
+      if (step.brain === 'CLOUD' || step.engine?.includes('Cloud') || step.engine?.includes('Firebase')) {
+        cloudCount++;
+      } else if (
+        step.engine === 'On-device model scan' ||
+        step.engine === 'Nano leak second opinion' ||
+        step.engine?.includes('Nano') ||
+        step.engine?.includes('Small-Brain Reasoning')
+      ) {
+        modelCount++;
+      } else {
+        rulesCount++;
+      }
     }
 
-    const totalSteps = deviceCount + cloudCount;
-    const onDevicePercentage = totalSteps > 0 ? Math.round((deviceCount / totalSteps) * 100) : 100;
+    const totalSteps = this.steps.length;
+    const modelPct = totalSteps > 0 ? Math.round((modelCount / totalSteps) * 100) : 0;
+    const rulesPct = totalSteps > 0 ? Math.round((rulesCount / totalSteps) * 100) : 0;
+    const cloudPct = totalSteps > 0 ? Math.max(0, 100 - modelPct - rulesPct) : 0;
+    const onDevicePercentage = totalSteps > 0 ? Math.round(((modelCount + rulesCount) / totalSteps) * 100) : 100;
+
+    const computeSplit = {
+      onDeviceModel: modelPct,
+      localRules: rulesPct,
+      cloud: cloudPct,
+      counts: { model: modelCount, rules: rulesCount, cloud: cloudCount }
+    };
 
     const closingLine =
       this.outcome === 'SUCCESS'
@@ -1218,6 +1240,7 @@ export class ReceiptBuilder {
       charsSent: this.charsSent,
       charsKeptPrivate: this.charsKeptPrivate,
       onDevicePercentage,
+      computeSplit,
       route: this.route,
       outcome: this.outcome,
       closingLine,
@@ -1245,6 +1268,13 @@ export class ReceiptBuilder {
       charsSent: receipt.charsSent,
       route: receipt.route,
       outcome: receipt.outcome,
+      ...(receipt.computeSplit ? {
+        computeSplit: {
+          onDeviceModel: receipt.computeSplit.onDeviceModel,
+          localRules: receipt.computeSplit.localRules,
+          cloud: receipt.computeSplit.cloud
+        }
+      } : {}),
       ...(receipt.approvedAllowances && receipt.approvedAllowances.length > 0 ? {
         approvedAllowances: receipt.approvedAllowances.map(a => ({ type: a.type, masked: a.masked }))
       } : {})
@@ -1363,6 +1393,44 @@ export class BrainOrchestrator {
     this.isInitialized = false;
     this.downloading = false;
     this.downloadProgress = 0;
+    this.warmSession = null;
+    this.isWarmedUp = false;
+  }
+
+  /**
+   * Warms up the on-device Gemini Nano session at page load.
+   */
+  async warmup() {
+    if (this.isWarmedUp && this.warmSession) return true;
+    try {
+      const status = await getOnDeviceStatus();
+      if (status !== 'available') return false;
+
+      const win = (typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : {}));
+      const lm = win.LanguageModel || win.ai?.languageModel;
+      if (!lm || typeof lm.create !== 'function') return false;
+
+      const session = await lm.create({
+        systemPrompt: 'You are an on-device privacy engine. Ready.'
+      });
+
+      if (session && typeof session.prompt === 'function') {
+        try {
+          await session.prompt('ping');
+        } catch {}
+      }
+
+      this.warmSession = session;
+      this.isWarmedUp = true;
+      return true;
+    } catch (err) {
+      console.warn('On-device session warmup skipped:', err);
+      return false;
+    }
+  }
+
+  getWarmSession() {
+    return this.warmSession;
   }
 
   isModelDownloading() {
@@ -1523,7 +1591,7 @@ export class BrainOrchestrator {
     return {
       spans: combined,
       source: usedModel ? 'MODEL' : 'RULES',
-      engine: usedModel ? 'On-device model scan (Nano)' : 'Rules scan',
+      engine: usedModel ? 'On-device model scan' : 'Rules scan',
       ms,
       usedModel
     };
@@ -1538,18 +1606,14 @@ export class BrainOrchestrator {
     if (!lm || typeof lm.create !== 'function') return [];
 
     try {
-      const session = await lm.create({
-        systemPrompt:
-          'You are an on-device privacy leak auditor. You analyze outbound payloads before they leave the device. ' +
-          'Identify any remaining personal information, real names, unredacted dates of birth, sensitive ID numbers, phone numbers, email addresses, or specific street addresses. ' +
-          'Approved masked placeholder tokens like PERSON_A, DATE_1, ID_2, ORG_A are NOT leaks and must be ignored. ' +
-          'Return JSON: { "flagged": [{ "token": string, "type": string, "reason": string }] }'
+      const session = this.warmSession || await lm.create({
+        systemPrompt: 'Find unredacted PII in text. Ignore tokens like PERSON_A, DATE_1, ID_1, ORG_A. Return compact JSON: {"flagged":[{"token":"","type":""}]}'
       });
 
       const response = await session.prompt(
-        `Audit this outbound text for personal leaks:\n\n${payloadText.slice(0, 2500)}`
+        `Audit outbound text for leaks:\n${payloadText.slice(0, 1500)}`
       );
-      if (session && typeof session.destroy === 'function') session.destroy();
+      if (!this.warmSession && session && typeof session.destroy === 'function') session.destroy();
 
       let cleaned = (response || '').trim();
       if (cleaned.startsWith('```json')) cleaned = cleaned.replace(/^```json\s*/, '').replace(/\s*```$/, '');
@@ -1565,7 +1629,7 @@ export class BrainOrchestrator {
               findings.push({
                 token,
                 type: item.type || 'ID',
-                reason: item.reason || 'Flagged by on-device Gemini Nano leak audit',
+                reason: 'Flagged by Nano leak second opinion',
                 contextSnippet: extractContextSnippet(payloadText, token),
                 isCritical: false,
                 approved: false
@@ -1581,41 +1645,26 @@ export class BrainOrchestrator {
     return [];
   }
 
-  async verifyUnsealWithOnDeviceModel(cloudText, unsealedText) {
-    const status = await getOnDeviceStatus();
-    if (status === 'available') {
-      const win = (typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : {}));
-      const lm = win.LanguageModel || win.ai?.languageModel;
-      if (lm && typeof lm.create === 'function') {
-        try {
-          const session = await lm.create({
-            systemPrompt:
-              'You are an on-device verification monitor. Verify that placeholders were restored to local entities correctly without distortion. Return JSON: { "verified": boolean, "notes": string }'
-          });
-          const prompt = `Original unsealed text excerpt:\n${unsealedText.slice(0, 500)}\n\nIs the text coherent and safely restored?`;
-          const resp = await session.prompt(prompt);
-          if (session && typeof session.destroy === 'function') session.destroy();
-          let cleaned = (resp || '').trim();
-          if (cleaned.startsWith('```json')) cleaned = cleaned.replace(/^```json\s*/, '').replace(/\s*```$/, '');
-          else if (cleaned.startsWith('```')) cleaned = cleaned.replace(/^```\s*/, '').replace(/\s*```$/, '');
-
-          const parsed = JSON.parse(cleaned);
-          return {
-            verified: parsed.verified ?? true,
-            engine: 'On-device model verification (Nano)',
-            notes: parsed.notes || 'Nano confirmed token coherence.'
-          };
-        } catch {
-          // fallback
-        }
-      }
-    }
+  verifyUnsealDeterministically(cloudText, unsealedText, unsealResult) {
+    const hasHallucinations = unsealResult?.hallucinations?.length > 0;
+    const hasGenericStandIns = unsealResult?.hasGenericStandIns ?? false;
+    const allHandled = unsealResult?.allPayloadTokensHandled ?? true;
 
     return {
-      verified: true,
-      engine: 'Deterministic unseal check',
-      notes: 'Deterministic codename and boundary verification passed.'
+      verified: !hasHallucinations,
+      engine: 'Unseal check (rules)',
+      notes: hasHallucinations
+        ? `Hallucinated codename(s) detected: ${unsealResult.hallucinations.join(', ')}`
+        : hasGenericStandIns
+          ? `Model used generic stand-in(s): ${unsealResult.genericStandInsFound.join(', ')}`
+          : !allHandled
+            ? `Outbound token(s) omitted: ${unsealResult.unhandledPayloadTokens.join(', ')}`
+            : 'Deterministic check verified: zero unknown or missing codenames.'
     };
+  }
+
+  async verifyUnsealWithOnDeviceModel(cloudText, unsealedText, unsealResult) {
+    return this.verifyUnsealDeterministically(cloudText, unsealedText, unsealResult);
   }
 
   async callOracle(payload, onChunk, forcedInferenceMode) {
@@ -1796,6 +1845,7 @@ Best regards,
 }
 
 export const brain = new BrainOrchestrator();
+export const warmup = () => brain.warmup();
 
 // ==========================================
 // 9. CASE FILES & AUDIO
@@ -2068,9 +2118,26 @@ export function renderReceiptHTML(receipt) {
         <div class="text-[9px] text-gray-400">ID: ${receipt.id}</div>
       </div>
 
-      <div class="my-3 py-2 px-3 bg-[#EAE4D9] rounded flex justify-between items-center text-xs font-bold">
-        <span>COMPUTE SPLIT:</span>
-        <span class="text-[#B3261E] font-black">${receipt.onDevicePercentage}% ON-DEVICE (${deviceSteps} of ${totalSteps} steps)</span>
+      <!-- Brain Split Badge (3-Way Compute Figure) -->
+      <div class="my-3 py-2 px-3 bg-[#EAE4D9] rounded text-xs border border-gray-300">
+        <div class="font-bold flex justify-between items-center text-gray-800 mb-1.5">
+          <span>COMPUTE SPLIT:</span>
+          <span class="text-[#B3261E] font-black">${receipt.onDevicePercentage}% ON-DEVICE (${deviceSteps} of ${totalSteps} steps)</span>
+        </div>
+        <div class="grid grid-cols-3 gap-1 text-center font-mono text-[10px]">
+          <div class="bg-amber-100/90 p-1 rounded border border-amber-300">
+            <div class="text-amber-900 font-bold">${receipt.computeSplit?.onDeviceModel ?? 0}%</div>
+            <div class="text-amber-800 text-[8px] uppercase tracking-tight">On-Device Model</div>
+          </div>
+          <div class="bg-gray-100 p-1 rounded border border-gray-300">
+            <div class="text-gray-900 font-bold">${receipt.computeSplit?.localRules ?? 100}%</div>
+            <div class="text-gray-700 text-[8px] uppercase tracking-tight">Local Rules</div>
+          </div>
+          <div class="bg-blue-100/90 p-1 rounded border border-blue-300">
+            <div class="text-blue-900 font-bold">${receipt.computeSplit?.cloud ?? 0}%</div>
+            <div class="text-blue-800 text-[8px] uppercase tracking-tight">Cloud</div>
+          </div>
+        </div>
       </div>
 
       <div class="py-2">
@@ -2670,6 +2737,13 @@ class VeilApp {
     this.soundEnabled = false;
     this.chipsExpanded = false;
     this.previewDiffExpanded = false;
+
+    // Background Nano Leak Audit State
+    this.isNanoAuditRunning = false;
+    this.nanoAuditRan = false;
+    this.nanoAuditPromise = null;
+    this.nanoAuditDebounceTimer = null;
+
     this.brainStatus = {
       onDeviceAvailable: false,
       onDeviceStatus: 'unavailable',
@@ -2683,6 +2757,12 @@ class VeilApp {
 
   async init() {
     this.brainStatus = await brain.checkDiagnostics();
+
+    // Warm up the on-device session at page load to eliminate cold-start latency
+    if (this.brainStatus?.onDeviceStatus === 'available') {
+      brain.warmup().catch(err => console.warn('Warmup catch:', err));
+    }
+
     try {
       const saved = localStorage.getItem('veil_receipt_history');
       if (saved) this.receiptHistory = JSON.parse(saved);
@@ -2751,6 +2831,78 @@ class VeilApp {
       this.vault,
       this.approvedTokens
     );
+
+    this.scheduleBackgroundNanoAudit();
+  }
+
+  scheduleBackgroundNanoAudit() {
+    if (this.nanoAuditDebounceTimer) {
+      clearTimeout(this.nanoAuditDebounceTimer);
+    }
+    if (this.brainStatus?.onDeviceStatus !== 'available') {
+      return;
+    }
+    this.nanoAuditDebounceTimer = setTimeout(() => {
+      this.runBackgroundNanoAudit();
+    }, 800);
+  }
+
+  async runBackgroundNanoAudit() {
+    if (this.brainStatus?.onDeviceStatus !== 'available') return;
+    this.isNanoAuditRunning = true;
+    this.nanoAuditRan = true;
+    this.updateGateNanoIndicator();
+
+    const targetMaskedText = this.maskedText;
+    const targetApproved = new Set(this.approvedTokens);
+
+    this.nanoAuditPromise = brain.auditPayloadWithOnDeviceModel(targetMaskedText, targetApproved);
+
+    try {
+      const nanoFindings = await this.nanoAuditPromise;
+      if (this.maskedText === targetMaskedText && this.currentAudit) {
+        let foundNew = false;
+        for (const item of nanoFindings) {
+          if (!this.approvedTokens.has(item.token) && !this.currentAudit.leaksFound.includes(item.token)) {
+            if (!this.currentAudit.itemsNeedingReview.some(r => r.token === item.token)) {
+              this.currentAudit.itemsNeedingReview.push(item);
+              this.currentAudit.unreviewedCount++;
+              this.currentAudit.passed = false;
+              foundNew = true;
+            }
+          }
+        }
+        if (foundNew) {
+          this.render();
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('Background Nano leak audit error:', err);
+    } finally {
+      this.isNanoAuditRunning = false;
+      this.updateGateNanoIndicator();
+    }
+  }
+
+  updateGateNanoIndicator() {
+    const existing = document.getElementById('gate-nano-indicator');
+    if (this.isNanoAuditRunning) {
+      if (!existing) {
+        const container = document.getElementById('gate-audit-container');
+        if (container) {
+          const div = document.createElement('div');
+          div.id = 'gate-nano-indicator';
+          div.className = 'text-[10px] font-mono text-sky-400 flex items-center space-x-1.5 animate-pulse bg-sky-950/40 p-1 rounded border border-sky-800/40 my-1';
+          div.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-sky-400 animate-ping"></span><span>Gemini Nano is double-checking...</span>`;
+          container.insertBefore(div, container.children[1] || null);
+        }
+      }
+    } else {
+      if (existing) {
+        existing.remove();
+      }
+    }
   }
 
   unmaskEntityText(text) {
@@ -3032,9 +3184,9 @@ Amount Due: $1,420.00 USD`;
     receiptBuilder.setRoute(route.route);
     receiptBuilder.setApprovedTokens(Array.from(this.approvedTokens));
 
-    // 1. Record Scan step (honest label: "On-device model scan (Nano)" only if model actually ran, else "Rules scan")
+    // 1. Record Scan step (honest label: "On-device model scan" only if model actually ran, else "Rules scan")
     const usedModel = this.lastScanResult?.usedModel ?? false;
-    const scanEngine = usedModel ? 'On-device model scan (Nano)' : 'Rules scan';
+    const scanEngine = usedModel ? 'On-device model scan' : 'Rules scan';
     const scanStepName = scanEngine;
     const scanMs = this.lastScanResult?.ms || Math.max(1, Math.round(this.currentRawText.length / 32));
     receiptBuilder.recordStep(
@@ -3047,14 +3199,26 @@ Amount Due: $1,420.00 USD`;
       'ONLY_ON_DEVICE'
     );
 
-    // 2. Customs Gate Independent Leak Audit + On-Device Model Second Opinion
+    // 2. Customs Gate Independent Leak Audit + Background Nano Second Opinion Wait
     const auditStart = Date.now();
-    let gateEngine = 'Customs Gate Audit (Rules)';
-    if (this.brainStatus?.onDeviceStatus === 'available') {
-      const nanoFindings = await brain.auditPayloadWithOnDeviceModel(this.maskedText, this.approvedTokens);
-      if (nanoFindings.length > 0) {
-        gateEngine = 'Customs Gate + Nano Audit';
-        for (const item of nanoFindings) {
+    let gateEngine = 'Rules scan';
+
+    if (this.isNanoAuditRunning && this.nanoAuditPromise) {
+      // Release waits for background Nano audit with 5s timeout
+      const timeoutPromise = new Promise(resolve => {
+        setTimeout(() => resolve({ timedOut: true }), 5000);
+      });
+      const raceResult = await Promise.race([
+        this.nanoAuditPromise.then(res => ({ timedOut: false, findings: res })).catch(() => ({ timedOut: false, findings: [] })),
+        timeoutPromise
+      ]);
+
+      if (raceResult.timedOut) {
+        gateEngine = 'Rules only (model timed out)';
+      } else {
+        gateEngine = 'Nano leak second opinion';
+        const findings = raceResult.findings || [];
+        for (const item of findings) {
           if (!this.approvedTokens.has(item.token) && !this.currentAudit?.leaksFound.includes(item.token)) {
             if (!this.currentAudit?.itemsNeedingReview.some(r => r.token === item.token)) {
               this.currentAudit?.itemsNeedingReview.push(item);
@@ -3065,10 +3229,13 @@ Amount Due: $1,420.00 USD`;
             }
           }
         }
-      } else {
-        gateEngine = 'Customs Gate + Nano Audit (0 findings)';
       }
+    } else if (this.brainStatus?.onDeviceStatus === 'available' && this.nanoAuditRan) {
+      gateEngine = 'Nano leak second opinion';
+    } else {
+      gateEngine = 'Rules scan';
     }
+
     const audit = auditOutboundPayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault, this.approvedTokens);
     receiptBuilder.recordStep(
       'Customs Gate Audit',
@@ -3130,7 +3297,7 @@ Amount Due: $1,420.00 USD`;
         cloudResult.ms,
         auditedPayload.charsSent,
         cloudResult.text.length,
-        cloudResult.engine,
+        'Cloud (Firebase AI Logic)',
         cloudResult.inferenceMode
       );
       this.cloudResponse = cloudResult.text;
@@ -3147,22 +3314,23 @@ Amount Due: $1,420.00 USD`;
         localResult.ms,
         auditedPayload.sanitizedText.length,
         localResult.text.length,
-        localResult.engine,
+        localResult.engine === 'On-device model (Gemini Nano)' ? 'On-device model scan' : 'Rules scan',
         'ONLY_ON_DEVICE'
       );
       this.cloudResponse = localResult.text;
     }
 
+    // 6. On-Device Unseal & Deterministic Verification (Rules only, model kept out)
     const unsealStart = Date.now();
     const unsealRes = unsealResponse(this.cloudResponse, this.vault, auditedPayload.sanitizedText, isOfflineFallback);
-    const verifyCheck = await brain.verifyUnsealWithOnDeviceModel(this.cloudResponse, unsealRes.unsealedText);
+    const verifyCheck = brain.verifyUnsealDeterministically(this.cloudResponse, unsealRes.unsealedText, unsealRes);
     receiptBuilder.recordStep(
       'On-Device Unseal & Verify',
       'DEVICE',
       Math.max(1, Date.now() - unsealStart),
       this.cloudResponse.length,
       unsealRes.unsealedText.length,
-      verifyCheck.engine,
+      'Unseal check (rules)',
       'ONLY_ON_DEVICE'
     );
     this.unsealResult = unsealRes;
@@ -3191,20 +3359,7 @@ Amount Due: $1,420.00 USD`;
     if (!el) return;
 
     const streamLen = this.cloudResponse.length;
-    let stageText = 'Analyzing sanitized clinical biomarkers...';
-    let stagePercent = 35;
-    if (streamLen > 250) {
-      stageText = 'Evaluating test intervals & out-of-range indicators...';
-      stagePercent = 65;
-    }
-    if (streamLen > 550) {
-      stageText = 'Formulating physician review recommendations...';
-      stagePercent = 85;
-    }
-    if (streamLen > 900) {
-      stageText = 'Finalizing clinical synthesis & verifying codename fidelity...';
-      stagePercent = 95;
-    }
+    const outboundBytes = this.maskedText.length;
 
     el.innerHTML = `
       <div class="p-3.5 bg-[#121620] border border-blue-900/60 rounded space-y-3 font-sans">
@@ -3213,26 +3368,26 @@ Amount Due: $1,420.00 USD`;
             <div class="w-2.5 h-2.5 rounded-full bg-sky-400 animate-ping"></div>
             <span>Cloud Oracle Synthesis in Progress...</span>
           </div>
-          <span class="text-[10px] text-gray-400 font-normal">(${streamLen} B received)</span>
+          <span class="text-[10px] text-gray-400 font-normal">Streaming Response</span>
         </div>
 
         <div class="space-y-1.5">
           <div class="flex justify-between text-[11px] font-mono">
             <span class="text-gray-300 flex items-center space-x-1.5">
               <span class="text-sky-400">⚡</span>
-              <span>${stageText}</span>
+              <span>Processing sanitized clinical synthesis...</span>
             </span>
-            <span class="text-sky-400 font-bold">${stagePercent}%</span>
+            <span class="text-sky-400 font-bold">${outboundBytes} B outbound · ${streamLen} chars received</span>
           </div>
-          <div class="h-2 w-full bg-gray-800 rounded-full overflow-hidden">
-            <div class="h-full bg-gradient-to-r from-blue-500 via-indigo-500 to-sky-400 rounded-full transition-all duration-300" style="width: ${stagePercent}%;"></div>
+          <div class="h-2 w-full bg-gray-800 rounded-full overflow-hidden relative">
+            <div class="h-full w-1/3 bg-gradient-to-r from-blue-500 via-indigo-500 to-sky-400 rounded-full animate-indeterminate"></div>
           </div>
         </div>
 
         <div class="grid grid-cols-3 gap-2 pt-1 font-mono text-[10px]">
           <div class="p-1.5 bg-[#0D1117] rounded border border-gray-800 text-center">
-            <div class="text-emerald-400 font-bold">✓ ZERO PII</div>
-            <div class="text-gray-500 text-[9px]">Only Codenames Sent</div>
+            <div class="text-emerald-400 font-bold">🛡️ ${this.vault.size()} masked</div>
+            <div class="text-gray-400 text-[9px]">${this.approvedTokens.size} approved by you</div>
           </div>
           <div class="p-1.5 bg-[#0D1117] rounded border border-gray-800 text-center">
             <div class="text-sky-400 font-bold">⚡ CLOUD</div>
@@ -3532,7 +3687,7 @@ Amount Due: $1,420.00 USD`;
 
             <!-- GATE AUDIT STATUS BOX -->
             <div class="w-full shrink-0">
-              <div class="bg-[#181E29] p-2.5 rounded border border-gray-800 text-left text-xs font-mono space-y-1.5 w-full">
+              <div id="gate-audit-container" class="bg-[#181E29] p-2.5 rounded border border-gray-800 text-left text-xs font-mono space-y-1.5 w-full">
                 <div class="flex items-center justify-between pb-1 border-b border-gray-700">
                   <span class="text-[10px] text-gray-400 font-bold uppercase">Gate Audit:</span>
                   ${gatePassed ? `
@@ -3546,6 +3701,13 @@ Amount Due: $1,420.00 USD`;
                     </span>
                   `}
                 </div>
+
+                ${this.isNanoAuditRunning ? `
+                  <div id="gate-nano-indicator" class="text-[10px] font-mono text-sky-400 flex items-center space-x-1.5 animate-pulse bg-sky-950/40 p-1 rounded border border-sky-800/40 my-1">
+                    <span class="inline-block w-2 h-2 rounded-full bg-sky-400 animate-ping"></span>
+                    <span>Gemini Nano is double-checking...</span>
+                  </div>
+                ` : ''}
 
                 <div class="text-[10px] font-mono ${gatePassed ? 'text-emerald-400' : 'text-amber-300'} font-bold leading-tight">
                   ${gatePassed ? (this.approvedTokens.size > 0 ? `✓ All detected secrets masked. ${this.approvedTokens.size} approved by you.` : '✓ All detected secrets masked. 0 items need review.') : `⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.`}
@@ -3745,7 +3907,7 @@ Amount Due: $1,420.00 USD`;
           <div class="flex items-center space-x-3">
             <span class="text-amber-400 font-bold">VEIL HYBRID AI ENGINE</span>
             <span class="text-gray-600">|</span>
-            <span>Zero Raw PII Leaves Device</span>
+            <span>${this.vault.size()} masked · ${this.approvedTokens.size} approved by you</span>
           </div>
           <div class="flex items-center space-x-3">
             <span class="text-gray-500">Local Vault & Border Authority</span>

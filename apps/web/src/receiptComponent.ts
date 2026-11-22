@@ -44,10 +44,26 @@ export function renderReceiptHTML(receipt: BorderReceipt): string {
         <div class="text-[9px] text-gray-400">ID: ${receipt.id}</div>
       </div>
 
-      <!-- Brain Split Badge -->
-      <div class="my-3 py-2 px-3 bg-[#EAE4D9] rounded flex justify-between items-center text-xs font-bold">
-        <span>COMPUTE SPLIT:</span>
-        <span class="text-[#B3261E] font-black">${receipt.onDevicePercentage}% ON-DEVICE (${deviceSteps} of ${totalSteps} steps)</span>
+      <!-- Brain Split Badge (3-Way Compute Figure) -->
+      <div class="my-3 py-2 px-3 bg-[#EAE4D9] rounded text-xs border border-gray-300">
+        <div class="font-bold flex justify-between items-center text-gray-800 mb-1.5">
+          <span>COMPUTE SPLIT:</span>
+          <span class="text-[#B3261E] font-black">${receipt.onDevicePercentage}% ON-DEVICE (${deviceSteps} of ${totalSteps} steps)</span>
+        </div>
+        <div class="grid grid-cols-3 gap-1 text-center font-mono text-[10px]">
+          <div class="bg-amber-100/90 p-1 rounded border border-amber-300">
+            <div class="text-amber-900 font-bold">${receipt.computeSplit?.onDeviceModel ?? 0}%</div>
+            <div class="text-amber-800 text-[8px] uppercase tracking-tight">On-Device Model</div>
+          </div>
+          <div class="bg-gray-100 p-1 rounded border border-gray-300">
+            <div class="text-gray-900 font-bold">${receipt.computeSplit?.localRules ?? 100}%</div>
+            <div class="text-gray-700 text-[8px] uppercase tracking-tight">Local Rules</div>
+          </div>
+          <div class="bg-blue-100/90 p-1 rounded border border-blue-300">
+            <div class="text-blue-900 font-bold">${receipt.computeSplit?.cloud ?? 0}%</div>
+            <div class="text-blue-800 text-[8px] uppercase tracking-tight">Cloud</div>
+          </div>
+        </div>
       </div>
 
       <!-- Steps Ledger -->

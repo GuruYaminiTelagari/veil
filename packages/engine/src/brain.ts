@@ -48,7 +48,7 @@ export type { BrainStatus, OnDeviceModelStatus };
 export interface ScanResult {
   spans: SensitiveSpan[];
   source: 'MODEL' | 'RULES';
-  engine: 'On-device model scan (Nano)' | 'Rules scan';
+  engine: 'On-device model scan' | 'Rules scan';
   ms: number;
   usedModel: boolean;
 }
@@ -190,9 +190,48 @@ export class BrainOrchestrator {
   private isInitialized = false;
   private downloading = false;
   private downloadProgress = 0;
+  private warmSession: any = null;
+  private isWarmedUp = false;
 
   constructor() {
     // Lazy initialized when config is provided or upon first call
+  }
+
+  /**
+   * Warms up the on-device Gemini Nano session at page load.
+   * Pre-allocates model weights in memory so subsequent scan/audit calls avoid cold-start lag.
+   */
+  public async warmup(): Promise<boolean> {
+    if (this.isWarmedUp && this.warmSession) return true;
+    try {
+      const status = await getOnDeviceStatus();
+      if (status !== 'available') return false;
+
+      const win = (typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : {})) as any;
+      const lm = win.LanguageModel || win.ai?.languageModel;
+      if (!lm || typeof lm.create !== 'function') return false;
+
+      const session = await lm.create({
+        systemPrompt: 'You are an on-device privacy engine. Ready.'
+      });
+
+      if (session && typeof session.prompt === 'function') {
+        try {
+          await session.prompt('ping');
+        } catch {}
+      }
+
+      this.warmSession = session;
+      this.isWarmedUp = true;
+      return true;
+    } catch (err) {
+      console.warn('On-device session warmup skipped:', err);
+      return false;
+    }
+  }
+
+  public getWarmSession(): any {
+    return this.warmSession;
   }
 
   public isModelDownloading(): boolean {
@@ -429,7 +468,7 @@ export class BrainOrchestrator {
     return {
       spans: combined,
       source: usedModel ? 'MODEL' : 'RULES',
-      engine: usedModel ? 'On-device model scan (Nano)' : 'Rules scan',
+      engine: usedModel ? 'On-device model scan' : 'Rules scan',
       ms,
       usedModel
     };
@@ -438,7 +477,7 @@ export class BrainOrchestrator {
   /**
    * On-Device Leak Audit Second Opinion.
    * Mode: ONLY_ON_DEVICE.
-   * When available, asks on-device Gemini Nano whether outbound payload contains personal information.
+   * Short prompt returning compact JSON only.
    */
   public async auditPayloadWithOnDeviceModel(
     payloadText: string,
@@ -456,18 +495,14 @@ export class BrainOrchestrator {
     }
 
     try {
-      const session = await lm.create({
-        systemPrompt:
-          'You are an on-device privacy leak auditor. You analyze outbound payloads before they leave the device. ' +
-          'Identify any remaining personal information, real names, unredacted dates of birth, sensitive ID numbers, phone numbers, email addresses, or specific street addresses. ' +
-          'Approved masked placeholder tokens like PERSON_A, DATE_1, ID_2, ORG_A are NOT leaks and must be ignored. ' +
-          'Return JSON: { "flagged": [{ "token": string, "type": string, "reason": string }] }'
+      const session = this.warmSession || await lm.create({
+        systemPrompt: 'Find unredacted PII in text. Ignore tokens like PERSON_A, DATE_1, ID_1, ORG_A. Return compact JSON: {"flagged":[{"token":"","type":""}]}'
       });
 
       const response = await session.prompt(
-        `Audit this outbound text for personal leaks:\n\n${payloadText.slice(0, 2500)}`
+        `Audit outbound text for leaks:\n${payloadText.slice(0, 1500)}`
       );
-      if (session && typeof session.destroy === 'function') {
+      if (!this.warmSession && session && typeof session.destroy === 'function') {
         session.destroy();
       }
 
@@ -485,7 +520,7 @@ export class BrainOrchestrator {
               findings.push({
                 token,
                 type: (item.type || 'ID') as any,
-                reason: item.reason || 'Flagged by on-device Gemini Nano leak audit',
+                reason: 'Flagged by Nano leak second opinion',
                 contextSnippet: extractContextSnippet(payloadText, token),
                 isCritical: false,
                 approved: false
@@ -503,51 +538,38 @@ export class BrainOrchestrator {
   }
 
   /**
-   * On-Device Unseal & Verification.
-   * Mode: ONLY_ON_DEVICE.
-   * Uses on-device model when available; otherwise deterministic checks.
+   * Deterministic Unseal & Verification Check.
+   * Mode: ONLY_ON_DEVICE (Deterministic rules; model kept out).
    */
+  public verifyUnsealDeterministically(
+    cloudText: string,
+    unsealedText: string,
+    unsealResult?: any
+  ): { verified: boolean; engine: string; notes: string } {
+    const hasHallucinations = unsealResult?.hallucinations?.length > 0;
+    const hasGenericStandIns = unsealResult?.hasGenericStandIns ?? false;
+    const allHandled = unsealResult?.allPayloadTokensHandled ?? true;
+
+    return {
+      verified: !hasHallucinations,
+      engine: 'Unseal check (rules)',
+      notes: hasHallucinations
+        ? `Hallucinated codename(s) detected: ${unsealResult.hallucinations.join(', ')}`
+        : hasGenericStandIns
+          ? `Model used generic stand-in(s): ${unsealResult.genericStandInsFound.join(', ')}`
+          : !allHandled
+            ? `Outbound token(s) omitted: ${unsealResult.unhandledPayloadTokens.join(', ')}`
+            : 'Deterministic check verified: zero unknown or missing codenames.'
+    };
+  }
+
   public async verifyUnsealWithOnDeviceModel(
     cloudText: string,
-    unsealedText: string
+    unsealedText: string,
+    unsealResult?: any
   ): Promise<{ verified: boolean; engine: string; notes: string }> {
-    const status = await getOnDeviceStatus();
-    if (status === 'available') {
-      const win = (typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : {})) as any;
-      const lm = win.LanguageModel || win.ai?.languageModel;
-      if (lm && typeof lm.create === 'function') {
-        try {
-          const session = await lm.create({
-            systemPrompt:
-              'You are an on-device verification monitor. Verify that placeholders were restored to local entities correctly without distortion. Return JSON: { "verified": boolean, "notes": string }'
-          });
-          const prompt = `Original unsealed text excerpt:\n${unsealedText.slice(0, 500)}\n\nIs the text coherent and safely restored?`;
-          const resp = await session.prompt(prompt);
-          if (session && typeof session.destroy === 'function') {
-            session.destroy();
-          }
-          let cleaned = (resp || '').trim();
-          if (cleaned.startsWith('```json')) cleaned = cleaned.replace(/^```json\s*/, '').replace(/\s*```$/, '');
-          else if (cleaned.startsWith('```')) cleaned = cleaned.replace(/^```\s*/, '').replace(/\s*```$/, '');
-
-          const parsed = JSON.parse(cleaned);
-          return {
-            verified: parsed.verified ?? true,
-            engine: 'On-device model verification (Nano)',
-            notes: parsed.notes || 'Nano confirmed token coherence.'
-          };
-        } catch {
-          // fall through to deterministic check
-        }
-      }
-    }
-
-    // Deterministic check (used when Nano is unavailable or throws)
-    return {
-      verified: true,
-      engine: 'Deterministic unseal check',
-      notes: 'Deterministic codename and boundary verification passed.'
-    };
+    // Model kept out as per architectural requirement
+    return this.verifyUnsealDeterministically(cloudText, unsealedText, unsealResult);
   }
 
   /**
@@ -791,3 +813,4 @@ export const brain = new BrainOrchestrator();
 export const downloadOnDeviceModel = (onProgress?: (percent: number) => void) => brain.downloadOnDeviceModel(onProgress);
 export const isModelDownloading = () => brain.isModelDownloading();
 export const getDownloadProgress = () => brain.getDownloadProgress();
+export const warmup = () => brain.warmup();

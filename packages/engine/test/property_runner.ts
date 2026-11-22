@@ -660,3 +660,54 @@ test('Property 22: Detector Match Invariant — release cannot proceed for text 
     assert.strictEqual(shielded.auditPassed, true);
   }
 });
+
+test('Property 23: 3-Way Compute Split & Step Engine Naming Invariant', () => {
+  // 1. Build receipt with honest engines
+  const builder = new ReceiptBuilder('medical');
+  builder.setRoute('HYBRID');
+
+  // Step 1: Scan (Rules scan)
+  builder.recordStep('Rules scan', 'DEVICE', 5, 500, 480, 'Rules scan', 'ONLY_ON_DEVICE');
+
+  // Step 2: Customs Gate (Nano leak second opinion)
+  builder.recordStep('Customs Gate Audit', 'DEVICE', 20, 480, 480, 'Nano leak second opinion', 'ONLY_ON_DEVICE');
+
+  // Step 3: Cloud reasoning
+  builder.recordStep('Cloud Reasoning (Sanitized)', 'CLOUD', 120, 480, 600, 'Cloud (Firebase AI Logic)', 'PREFER_IN_CLOUD');
+
+  // Step 4: Unseal check (rules)
+  builder.recordStep('On-Device Unseal & Verify', 'DEVICE', 2, 600, 620, 'Unseal check (rules)', 'ONLY_ON_DEVICE');
+
+  const receipt = builder.build();
+
+  // Validate 3-way computeSplit
+  assert.ok(receipt.computeSplit, 'Receipt must have computeSplit');
+  assert.strictEqual(typeof receipt.computeSplit.onDeviceModel, 'number');
+  assert.strictEqual(typeof receipt.computeSplit.localRules, 'number');
+  assert.strictEqual(typeof receipt.computeSplit.cloud, 'number');
+
+  // Invariant: sum of 3-way split equals 100%
+  const totalSplit = receipt.computeSplit.onDeviceModel + receipt.computeSplit.localRules + receipt.computeSplit.cloud;
+  assert.strictEqual(totalSplit, 100, '3-way compute split must sum to 100%');
+
+  // Invariant: onDevicePercentage matches sum of onDeviceModel + localRules
+  assert.strictEqual(receipt.onDevicePercentage, receipt.computeSplit.onDeviceModel + receipt.computeSplit.localRules);
+
+  // Invariant: counts match step classification (1 model step: Nano leak, 2 rules: Rules scan + Unseal check, 1 cloud: Cloud reasoning)
+  assert.strictEqual(receipt.computeSplit.counts?.model, 1);
+  assert.strictEqual(receipt.computeSplit.counts?.rules, 2);
+  assert.strictEqual(receipt.computeSplit.counts?.cloud, 1);
+
+  // 2. Validate Deterministic Unseal Check (model kept out)
+  const vault = new LocalVault();
+  vault.getOrAssignCodename('Eleanor Vance', 'PERSON');
+  const cloudResponse = 'Summary for PERSON_A. Follow-up advised with PERSON_B.';
+  const unsealRes = unsealResponse(cloudResponse, vault, 'Test prompt for PERSON_A');
+  const verifyCheck = brain.verifyUnsealDeterministically(cloudResponse, unsealRes.unsealedText, unsealRes);
+
+  assert.strictEqual(verifyCheck.engine, 'Unseal check (rules)', 'Unseal check engine must be "Unseal check (rules)"');
+  assert.strictEqual(typeof verifyCheck.verified, 'boolean');
+
+  // 3. Validate Warmup presence
+  assert.strictEqual(typeof brain.warmup, 'function', 'brain.warmup must be an exported method');
+});

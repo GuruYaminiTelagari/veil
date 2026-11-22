@@ -105,6 +105,23 @@ html, body {
   box-shadow: 0 2px 8px rgba(201, 162, 39, 0.4), inset 0 2px 5px rgba(0, 0, 0, 0.3);
 }
 
+/* Indeterminate Progress Bar */
+@keyframes indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.animate-indeterminate {
+  animation: indeterminate 1.8s infinite ease-in-out;
+}
+
 /* Inline Dossier Redaction Seal */
 .inline-redaction-seal {
   display: inline-flex;

@@ -118,16 +118,37 @@ export class ReceiptBuilder {
   }
 
   public build(): BorderReceipt {
-    let deviceCount = 0;
+    let modelCount = 0;
+    let rulesCount = 0;
     let cloudCount = 0;
 
     for (const step of this.steps) {
-      if (step.brain === 'DEVICE') deviceCount++;
-      else if (step.brain === 'CLOUD') cloudCount++;
+      if (step.brain === 'CLOUD' || step.engine?.includes('Cloud') || step.engine?.includes('Firebase')) {
+        cloudCount++;
+      } else if (
+        step.engine === 'On-device model scan' ||
+        step.engine === 'Nano leak second opinion' ||
+        step.engine?.includes('Nano') ||
+        step.engine?.includes('Small-Brain Reasoning')
+      ) {
+        modelCount++;
+      } else {
+        rulesCount++;
+      }
     }
 
-    const totalSteps = deviceCount + cloudCount;
-    const onDevicePercentage = totalSteps > 0 ? Math.round((deviceCount / totalSteps) * 100) : 100;
+    const totalSteps = this.steps.length;
+    const modelPct = totalSteps > 0 ? Math.round((modelCount / totalSteps) * 100) : 0;
+    const rulesPct = totalSteps > 0 ? Math.round((rulesCount / totalSteps) * 100) : 0;
+    const cloudPct = totalSteps > 0 ? Math.max(0, 100 - modelPct - rulesPct) : 0;
+    const onDevicePercentage = totalSteps > 0 ? Math.round(((modelCount + rulesCount) / totalSteps) * 100) : 100;
+
+    const computeSplit = {
+      onDeviceModel: modelPct,
+      localRules: rulesPct,
+      cloud: cloudPct,
+      counts: { model: modelCount, rules: rulesCount, cloud: cloudCount }
+    };
 
     const closingLine =
       this.outcome === 'SUCCESS'
@@ -146,6 +167,7 @@ export class ReceiptBuilder {
       charsSent: this.charsSent,
       charsKeptPrivate: this.charsKeptPrivate,
       onDevicePercentage,
+      computeSplit,
       route: this.route,
       outcome: this.outcome,
       closingLine,
@@ -178,6 +200,13 @@ export class ReceiptBuilder {
       charsSent: receipt.charsSent,
       route: receipt.route,
       outcome: receipt.outcome,
+      ...(receipt.computeSplit ? {
+        computeSplit: {
+          onDeviceModel: receipt.computeSplit.onDeviceModel,
+          localRules: receipt.computeSplit.localRules,
+          cloud: receipt.computeSplit.cloud
+        }
+      } : {}),
       ...(receipt.approvedAllowances && receipt.approvedAllowances.length > 0 ? {
         approvedAllowances: receipt.approvedAllowances.map(a => ({ type: a.type, masked: a.masked }))
       } : {})

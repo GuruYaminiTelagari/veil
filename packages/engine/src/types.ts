@@ -120,6 +120,12 @@ export interface BorderReceipt {
   charsSent: number;
   charsKeptPrivate: number;
   onDevicePercentage: number;
+  computeSplit?: {
+    onDeviceModel: number; // percentage (0-100)
+    localRules: number; // percentage (0-100)
+    cloud: number; // percentage (0-100)
+    counts?: { model: number; rules: number; cloud: number };
+  };
   route: string;
   outcome: 'SUCCESS' | 'BLOCKED_LEAK' | 'FALLBACK_RULES' | 'OFFLINE_POUCH';
   closingLine: string;
@@ -144,6 +150,11 @@ export interface FirestoreReceiptMetadata {
   charsSent: number;
   route: string;
   outcome: string;
+  computeSplit?: {
+    onDeviceModel: number;
+    localRules: number;
+    cloud: number;
+  };
   approvedAllowances?: MaskedAllowance[];
 }
 

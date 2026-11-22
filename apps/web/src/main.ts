@@ -61,6 +61,12 @@ class VeilApp {
   private chipsExpanded = false;
   private previewDiffExpanded = false;
 
+  // Background Nano Leak Audit State
+  private isNanoAuditRunning = false;
+  private nanoAuditRan = false;
+  private nanoAuditPromise: Promise<AuditFlaggedItem[]> | null = null;
+  private nanoAuditDebounceTimer: any = null;
+
   // History & Pouch Queue
   private receiptHistory: BorderReceipt[] = [];
   private pouchQueue: PouchItem[] = [];
@@ -86,6 +92,11 @@ class VeilApp {
 
   public async init() {
     this.brainStatus = await brain.checkDiagnostics();
+
+    // Warm up the on-device session at page load to eliminate cold-start latency
+    if (this.brainStatus?.onDeviceStatus === 'available') {
+      brain.warmup().catch(err => console.warn('Warmup catch:', err));
+    }
 
     // Load saved receipts from local storage
     try {
@@ -159,6 +170,78 @@ class VeilApp {
       this.vault,
       this.approvedTokens
     );
+
+    this.scheduleBackgroundNanoAudit();
+  }
+
+  private scheduleBackgroundNanoAudit() {
+    if (this.nanoAuditDebounceTimer) {
+      clearTimeout(this.nanoAuditDebounceTimer);
+    }
+    if (this.brainStatus?.onDeviceStatus !== 'available') {
+      return;
+    }
+    this.nanoAuditDebounceTimer = setTimeout(() => {
+      this.runBackgroundNanoAudit();
+    }, 800);
+  }
+
+  private async runBackgroundNanoAudit() {
+    if (this.brainStatus?.onDeviceStatus !== 'available') return;
+    this.isNanoAuditRunning = true;
+    this.nanoAuditRan = true;
+    this.updateGateNanoIndicator();
+
+    const targetMaskedText = this.maskedText;
+    const targetApproved = new Set(this.approvedTokens);
+
+    this.nanoAuditPromise = brain.auditPayloadWithOnDeviceModel(targetMaskedText, targetApproved);
+
+    try {
+      const nanoFindings = await this.nanoAuditPromise;
+      if (this.maskedText === targetMaskedText && this.currentAudit) {
+        let foundNew = false;
+        for (const item of nanoFindings) {
+          if (!this.approvedTokens.has(item.token) && !this.currentAudit.leaksFound.includes(item.token)) {
+            if (!this.currentAudit.itemsNeedingReview.some(r => r.token === item.token)) {
+              this.currentAudit.itemsNeedingReview.push(item);
+              this.currentAudit.unreviewedCount++;
+              this.currentAudit.passed = false;
+              foundNew = true;
+            }
+          }
+        }
+        if (foundNew) {
+          this.render();
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('Background Nano leak audit error:', err);
+    } finally {
+      this.isNanoAuditRunning = false;
+      this.updateGateNanoIndicator();
+    }
+  }
+
+  private updateGateNanoIndicator() {
+    const existing = document.getElementById('gate-nano-indicator');
+    if (this.isNanoAuditRunning) {
+      if (!existing) {
+        const container = document.getElementById('gate-audit-container');
+        if (container) {
+          const div = document.createElement('div');
+          div.id = 'gate-nano-indicator';
+          div.className = 'text-[10px] font-mono text-sky-400 flex items-center space-x-1.5 animate-pulse bg-sky-950/40 p-1 rounded border border-sky-800/40 my-1';
+          div.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-sky-400 animate-ping"></span><span>Gemini Nano is double-checking...</span>`;
+          container.insertBefore(div, container.children[1] || null);
+        }
+      }
+    } else {
+      if (existing) {
+        existing.remove();
+      }
+    }
   }
 
   private unmaskEntityText(text: string) {
@@ -439,9 +522,9 @@ Notice: Insurance claim pending authorization with BCBS.`;
     receiptBuilder.setRoute(route.route);
     receiptBuilder.setApprovedTokens(Array.from(this.approvedTokens));
 
-    // 1. Record Scan step (honest label: "On-device model scan (Nano)" only if model actually ran, else "Rules scan")
+    // 1. Record Scan step (honest label: "On-device model scan" only if model actually ran, else "Rules scan")
     const usedModel = this.lastScanResult?.usedModel ?? false;
-    const scanEngine = usedModel ? 'On-device model scan (Nano)' : 'Rules scan';
+    const scanEngine = usedModel ? 'On-device model scan' : 'Rules scan';
     const scanStepName = scanEngine;
     const scanMs = this.lastScanResult?.ms || Math.max(1, Math.round(this.currentRawText.length / 32));
     receiptBuilder.recordStep(
@@ -454,14 +537,26 @@ Notice: Insurance claim pending authorization with BCBS.`;
       'ONLY_ON_DEVICE'
     );
 
-    // 2. Customs Gate Independent Leak Audit + On-Device Model Second Opinion
+    // 2. Customs Gate Independent Leak Audit + Background Nano Second Opinion Wait
     const auditStart = Date.now();
-    let gateEngine = 'Customs Gate Audit (Rules)';
-    if (this.brainStatus?.onDeviceStatus === 'available') {
-      const nanoFindings = await brain.auditPayloadWithOnDeviceModel(this.maskedText, this.approvedTokens);
-      if (nanoFindings.length > 0) {
-        gateEngine = 'Customs Gate + Nano Audit';
-        for (const item of nanoFindings) {
+    let gateEngine = 'Rules scan';
+
+    if (this.isNanoAuditRunning && this.nanoAuditPromise) {
+      // Release waits for background Nano audit with 5s timeout
+      const timeoutPromise = new Promise<{ timedOut: true }>(resolve => {
+        setTimeout(() => resolve({ timedOut: true }), 5000);
+      });
+      const raceResult = await Promise.race([
+        this.nanoAuditPromise.then(res => ({ timedOut: false, findings: res })).catch(() => ({ timedOut: false, findings: [] })),
+        timeoutPromise
+      ]);
+
+      if (raceResult.timedOut) {
+        gateEngine = 'Rules only (model timed out)';
+      } else {
+        gateEngine = 'Nano leak second opinion';
+        const findings = (raceResult as any).findings || [];
+        for (const item of findings) {
           if (!this.approvedTokens.has(item.token) && !this.currentAudit?.leaksFound.includes(item.token)) {
             if (!this.currentAudit?.itemsNeedingReview.some(r => r.token === item.token)) {
               this.currentAudit?.itemsNeedingReview.push(item);
@@ -472,10 +567,13 @@ Notice: Insurance claim pending authorization with BCBS.`;
             }
           }
         }
-      } else {
-        gateEngine = 'Customs Gate + Nano Audit (0 findings)';
       }
+    } else if (this.brainStatus?.onDeviceStatus === 'available' && this.nanoAuditRan) {
+      gateEngine = 'Nano leak second opinion';
+    } else {
+      gateEngine = 'Rules scan';
     }
+
     const audit = auditOutboundPayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault, this.approvedTokens);
     receiptBuilder.recordStep(
       'Customs Gate Audit',
@@ -540,7 +638,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
         cloudResult.ms,
         auditedPayload.charsSent,
         cloudResult.text.length,
-        cloudResult.engine,
+        'Cloud (Firebase AI Logic)',
         cloudResult.inferenceMode
       );
       this.cloudResponse = cloudResult.text;
@@ -557,23 +655,23 @@ Notice: Insurance claim pending authorization with BCBS.`;
         localResult.ms,
         auditedPayload.sanitizedText.length,
         localResult.text.length,
-        localResult.engine,
+        localResult.engine === 'On-device model (Gemini Nano)' ? 'On-device model scan' : 'Rules scan',
         'ONLY_ON_DEVICE'
       );
       this.cloudResponse = localResult.text;
     }
 
-    // 6. On-Device Unseal & Verification
+    // 6. On-Device Unseal & Deterministic Verification (Rules only, model kept out)
     const unsealStart = Date.now();
     const unsealRes = unsealResponse(this.cloudResponse, this.vault, auditedPayload.sanitizedText, isOfflineFallback);
-    const verifyCheck = await brain.verifyUnsealWithOnDeviceModel(this.cloudResponse, unsealRes.unsealedText);
+    const verifyCheck = brain.verifyUnsealDeterministically(this.cloudResponse, unsealRes.unsealedText, unsealRes);
     receiptBuilder.recordStep(
       'On-Device Unseal & Verify',
       'DEVICE',
       Math.max(1, Date.now() - unsealStart),
       this.cloudResponse.length,
       unsealRes.unsealedText.length,
-      verifyCheck.engine,
+      'Unseal check (rules)',
       'ONLY_ON_DEVICE'
     );
 
@@ -605,20 +703,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
     if (!el) return;
 
     const streamLen = this.cloudResponse.length;
-    let stageText = 'Analyzing sanitized clinical biomarkers...';
-    let stagePercent = 35;
-    if (streamLen > 250) {
-      stageText = 'Evaluating test intervals & out-of-range indicators...';
-      stagePercent = 65;
-    }
-    if (streamLen > 550) {
-      stageText = 'Formulating physician review recommendations...';
-      stagePercent = 85;
-    }
-    if (streamLen > 900) {
-      stageText = 'Finalizing clinical synthesis & verifying codename fidelity...';
-      stagePercent = 95;
-    }
+    const outboundBytes = this.maskedText.length;
 
     el.innerHTML = `
       <div class="p-3.5 bg-[#121620] border border-blue-900/60 rounded space-y-3 font-sans">
@@ -627,26 +712,26 @@ Notice: Insurance claim pending authorization with BCBS.`;
             <div class="w-2.5 h-2.5 rounded-full bg-sky-400 animate-ping"></div>
             <span>Cloud Oracle Synthesis in Progress...</span>
           </div>
-          <span class="text-[10px] text-gray-400 font-normal">(${streamLen} B received)</span>
+          <span class="text-[10px] text-gray-400 font-normal">Streaming Response</span>
         </div>
 
         <div class="space-y-1.5">
           <div class="flex justify-between text-[11px] font-mono">
             <span class="text-gray-300 flex items-center space-x-1.5">
               <span class="text-sky-400">⚡</span>
-              <span>${stageText}</span>
+              <span>Processing sanitized clinical synthesis...</span>
             </span>
-            <span class="text-sky-400 font-bold">${stagePercent}%</span>
+            <span class="text-sky-400 font-bold">${outboundBytes} B outbound · ${streamLen} chars received</span>
           </div>
-          <div class="h-2 w-full bg-gray-800 rounded-full overflow-hidden">
-            <div class="h-full bg-gradient-to-r from-blue-500 via-indigo-500 to-sky-400 rounded-full transition-all duration-300" style="width: ${stagePercent}%;"></div>
+          <div class="h-2 w-full bg-gray-800 rounded-full overflow-hidden relative">
+            <div class="h-full w-1/3 bg-gradient-to-r from-blue-500 via-indigo-500 to-sky-400 rounded-full animate-indeterminate"></div>
           </div>
         </div>
 
         <div class="grid grid-cols-3 gap-2 pt-1 font-mono text-[10px]">
           <div class="p-1.5 bg-[#0D1117] rounded border border-gray-800 text-center">
-            <div class="text-emerald-400 font-bold">✓ ZERO PII</div>
-            <div class="text-gray-500 text-[9px]">Only Codenames Sent</div>
+            <div class="text-emerald-400 font-bold">🛡️ ${this.vault.size()} masked</div>
+            <div class="text-gray-400 text-[9px]">${this.approvedTokens.size} approved by you</div>
           </div>
           <div class="p-1.5 bg-[#0D1117] rounded border border-gray-800 text-center">
             <div class="text-sky-400 font-bold">⚡ CLOUD</div>
@@ -946,7 +1031,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
             <!-- GATE AUDIT STATUS BOX -->
             <div class="w-full shrink-0">
-              <div class="bg-[#181E29] p-2.5 rounded border border-gray-800 text-left text-xs font-mono space-y-1.5 w-full">
+              <div id="gate-audit-container" class="bg-[#181E29] p-2.5 rounded border border-gray-800 text-left text-xs font-mono space-y-1.5 w-full">
                 <div class="flex items-center justify-between pb-1 border-b border-gray-700">
                   <span class="text-[10px] text-gray-400 font-bold uppercase">Gate Audit:</span>
                   ${gatePassed ? `
@@ -960,6 +1045,13 @@ Notice: Insurance claim pending authorization with BCBS.`;
                     </span>
                   `}
                 </div>
+
+                ${this.isNanoAuditRunning ? `
+                  <div id="gate-nano-indicator" class="text-[10px] font-mono text-sky-400 flex items-center space-x-1.5 animate-pulse bg-sky-950/40 p-1 rounded border border-sky-800/40 my-1">
+                    <span class="inline-block w-2 h-2 rounded-full bg-sky-400 animate-ping"></span>
+                    <span>Gemini Nano is double-checking...</span>
+                  </div>
+                ` : ''}
 
                 <div class="text-[10px] font-mono ${gatePassed ? 'text-emerald-400' : 'text-amber-300'} font-bold leading-tight">
                   ${gatePassed ? (this.approvedTokens.size > 0 ? `✓ All detected secrets masked. ${this.approvedTokens.size} approved by you.` : '✓ All detected secrets masked. 0 items need review.') : `⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.`}
@@ -1166,7 +1258,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
           <div class="flex items-center space-x-3">
             <span class="text-amber-400 font-bold">VEIL HYBRID AI ENGINE</span>
             <span class="text-gray-600">|</span>
-            <span>Zero Raw PII Leaves Device</span>
+            <span>${this.vault.size()} masked · ${this.approvedTokens.size} approved by you</span>
           </div>
           <div class="flex items-center space-x-3">
             <span class="text-gray-500">Local Vault & Border Authority</span>
