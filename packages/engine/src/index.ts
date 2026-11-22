@@ -3,6 +3,7 @@ export * from './rulesScanner.ts';
 export * from './vault.ts';
 export * from './masker.ts';
 export * from './gate.ts';
+export * from './gateDetectors.ts';
 export * from './unsealer.ts';
 export * from './policy.ts';
 export * from './receipt.ts';

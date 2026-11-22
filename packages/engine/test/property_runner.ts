@@ -549,3 +549,114 @@ test('Property 19: Honest Receipts Invariant — no step labeled "Nano" recorded
     if (origWindow !== undefined) (globalThis as any).window = origWindow;
   }
 });
+
+test('Property 20: Customs Gate Miss Detection — catches 3 example lines + 10 paraphrases, highlighted context, Shield and Allow behaviors', () => {
+  const testLines = [
+    { line: 'She turned forty-three last spring.', expectedTokenPart: 'turned forty-three' },
+    { line: 'Her husband Ramesh Kumar works at the same hospital.', expectedTokenPart: 'Ramesh Kumar' },
+    { line: 'Lives above the bakery on Station Road, second floor.', expectedTokenPart: 'Station Road' },
+    { line: "Patient's sister Priya Sharma accompanied her to the clinic.", expectedTokenPart: 'Priya Sharma' },
+    { line: 'Emergency contact: brother Michael Zhang available after 6pm.', expectedTokenPart: 'Michael Zhang' },
+    { line: 'Patient born on the eighteenth of April, nineteen eighty-two in Chicago.', expectedTokenPart: 'eighteenth of April' },
+    { line: 'Primary caregiver is her daughter Anita Desai.', expectedTokenPart: 'Anita Desai' },
+    { line: 'Temporary residence located near the metro on MG Road.', expectedTokenPart: 'MG Road' },
+    { line: 'He turned sixty-five in November and retired.', expectedTokenPart: 'turned sixty-five' },
+    { line: 'Current address is 45 Palm Grove Colony, Sector 4.', expectedTokenPart: 'Palm Grove Colony' },
+    { line: 'Call alternate contact number nine eight four eight zero seven six five four three.', expectedTokenPart: 'nine eight four eight zero' },
+    { line: 'Referred by Dr. Sanjay Patel from regional wellness center.', expectedTokenPart: 'Dr. Sanjay Patel' },
+    { line: 'Lives in apartment next to the post office on Park Avenue.', expectedTokenPart: 'Park Avenue' }
+  ];
+
+  for (const item of testLines) {
+    const vault = new LocalVault();
+    const audit = auditOutboundPayload(item.line, 'Task prompt', vault);
+
+    // 1. Release is blocked
+    assert.strictEqual(audit.passed, false, `Release must be blocked for line: "${item.line}"`);
+    assert.ok(audit.itemsNeedingReview.length > 0, `Must have review items for line: "${item.line}"`);
+
+    // 2. Finding shows highlighted context with brackets
+    const matchingFinding = audit.itemsNeedingReview.find(f => f.token.includes(item.expectedTokenPart) || item.expectedTokenPart.includes(f.token));
+    assert.ok(matchingFinding, `Finding must match expected part "${item.expectedTokenPart}" in "${item.line}". Found tokens: [${audit.itemsNeedingReview.map(f => f.token).join(', ')}]`);
+    assert.ok(matchingFinding.contextSnippet.includes(`[${matchingFinding.token}]`), `Finding contextSnippet must contain bracketed token: ${matchingFinding.contextSnippet}`);
+
+    // 3. After Shield, original string is absent from payload
+    const shieldedPayload = item.line.replace(matchingFinding.token, '[PERSON_A]');
+    assert.ok(!shieldedPayload.includes(matchingFinding.token), `After Shield, original string "${matchingFinding.token}" must be absent from payload`);
+
+    // 4. After Allow, string is present, audit passes, and receipt stores only type and masked form (never raw value)
+    const approvedTokens = new Set([matchingFinding.token]);
+    const allowedAudit = auditOutboundPayload(item.line, 'Task prompt', vault, approvedTokens);
+    assert.strictEqual(allowedAudit.passed, true, `Audit must pass after Allow for "${matchingFinding.token}"`);
+    assert.ok(item.line.includes(matchingFinding.token), `After Allow, string remains present in payload`);
+
+    const builder = new ReceiptBuilder('demo-planted');
+    builder.setApprovedTokens(approvedTokens);
+    const receipt = builder.build();
+    assert.ok(!receipt.approvedTokens?.includes(matchingFinding.token), `BorderReceipt approvedTokens must NEVER contain raw value`);
+    const jsonStr = JSON.stringify(receipt);
+    assert.ok(!jsonStr.includes(matchingFinding.token), `Receipt JSON must NEVER contain raw value "${matchingFinding.token}"`);
+    const allowance = receipt.approvedAllowances?.find(a => a.type === matchingFinding.type);
+    assert.ok(allowance, `Receipt must contain masked allowance of type ${matchingFinding.type}`);
+    assert.ok(allowance.masked.includes('***'), `Allowance must be masked with ***`);
+  }
+});
+
+test('Property 21: False Positive Invariant — "out-of-range" and standard medical lab vocabulary are NEVER flagged', () => {
+  const vault = new LocalVault();
+  const medicalLines = [
+    'Fasting Blood Glucose 138 mg/dL (70-99) HIGH out-of-range follow-up required',
+    'White Blood Cell count 6.8 x10^3/uL Observed Value within Reference Interval',
+    'Hemoglobin A1c 6.8 % ELEVATED pre-diabetes risk noted in Clinical Laboratory report',
+    'Serum Creatinine 0.92 mg/dL Standard Interval 0.60 - 1.20 mg/dL Normal Range',
+    'Lipid Panel: Total Cholesterol 210 mg/dL BORDERLINE high-risk consultation advised',
+    'Complete Blood Count and Comprehensive Metabolic panel evaluated by attending physician'
+  ];
+
+  for (const line of medicalLines) {
+    const audit = auditOutboundPayload(line, 'Medical synthesis task', vault);
+    for (const item of audit.itemsNeedingReview) {
+      assert.notStrictEqual(item.token.toLowerCase(), 'out-of-range', 'Must never flag "out-of-range"');
+      assert.notStrictEqual(item.token.toLowerCase(), 'follow-up', 'Must never flag "follow-up"');
+      assert.notStrictEqual(item.token.toLowerCase(), 'high-risk', 'Must never flag "high-risk"');
+      assert.notStrictEqual(item.token.toLowerCase(), 'pre-diabetes', 'Must never flag "pre-diabetes"');
+    }
+  }
+});
+
+test('Property 22: Detector Match Invariant — release cannot proceed for text containing a detector match without explicit Shield or Allow', () => {
+  const sensitiveInjections = [
+    'born on 14/02/1985 in Denver',
+    'turned forty-three last year',
+    'reached at emergency phone nine eight four eight zero one two three four five',
+    'husband Ramesh Kumar accompanied patient',
+    'residence located at 14 MG Road in Bangalore',
+    'account ref ORDER-88192314'
+  ];
+
+  for (const inject of sensitiveInjections) {
+    const vault = new LocalVault();
+    const text = `Routine checkup notes: ${inject}. Clinical observation completed.`;
+
+    // Without Shield or Allow, sealAndAuthorizePayload MUST throw
+    assert.throws(
+      () => sealAndAuthorizePayload(text, 'Task prompt', vault),
+      /Customs Gate Security Violation/
+    );
+
+    const audit = auditOutboundPayload(text, 'Task prompt', vault);
+    assert.strictEqual(audit.passed, false, 'Audit must fail without Shield or Allow');
+    assert.ok(audit.itemsNeedingReview.length > 0);
+
+    const token = audit.itemsNeedingReview[0].token;
+
+    // Path A: With Allow (explicit user approval) -> succeeds!
+    const allowed = sealAndAuthorizePayload(text, 'Task prompt', vault, new Set([token]));
+    assert.strictEqual(allowed.auditPassed, true);
+
+    // Path B: With Shield (replaced with codename) -> succeeds!
+    const shieldedText = text.replace(token, '[PERSON_A]');
+    const shielded = sealAndAuthorizePayload(shieldedText, 'Task prompt', vault);
+    assert.strictEqual(shielded.auditPassed, true);
+  }
+});

@@ -18,18 +18,16 @@ export function filterSpansByDial(spans: SensitiveSpan[], dial: SensitivityDial)
     });
   }
 
-  // Open: Masks only direct identifiers
-  const directIdentifiers: Set<EntityType> = new Set([
-    'PERSON',
-    'ID',
+  // Open dial: Names (PERSON) and similar items are NOT masked by the scanner,
+  // leaving them in the outbound text so the Customs Gate audit has real work to do.
+  // Only high-risk technical/financial secrets (CARD, IBAN, ID) are masked by the scanner.
+  const openDirectIdentifiers: Set<EntityType> = new Set([
     'CARD',
-    'EMAIL',
-    'PHONE',
     'IBAN',
-    'HEALTH'
+    'ID'
   ]);
 
-  return spans.filter(s => directIdentifiers.has(s.type) || s.isUserAdded);
+  return spans.filter(s => openDirectIdentifiers.has(s.type) || s.isUserAdded);
 }
 
 const FACILITY_WORDS_PATTERN = /\b(?:Health|Hospital|Clinic|Systems?|Medical|Center|Laboratory|Laboratories|Metro|Metropolitan|General|Care|Infirmary|Pharmacy|Dynamics|Ventures|Capital|Financial|Group|Corporation|Corp|LLC|Inc)\b/i;

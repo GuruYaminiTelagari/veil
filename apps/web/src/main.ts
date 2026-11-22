@@ -252,17 +252,34 @@ class VeilApp {
     if (!trimmed) return;
 
     let start = this.currentRawText.indexOf(trimmed);
-    while (start !== -1) {
-      const end = start + trimmed.length;
-      this.spans.push({
-        text: trimmed,
-        type: type || 'PERSON',
-        confidence: 1.0,
-        start,
-        end,
-        isUserAdded: true
-      });
-      start = this.currentRawText.indexOf(trimmed, end);
+    if (start === -1) {
+      const lowerRaw = this.currentRawText.toLowerCase();
+      const lowerTrimmed = trimmed.toLowerCase();
+      start = lowerRaw.indexOf(lowerTrimmed);
+      if (start !== -1) {
+        const matchedText = this.currentRawText.slice(start, start + trimmed.length);
+        this.spans.push({
+          text: matchedText,
+          type: type || 'PERSON',
+          confidence: 1.0,
+          start,
+          end: start + trimmed.length,
+          isUserAdded: true
+        });
+      }
+    } else {
+      while (start !== -1) {
+        const end = start + trimmed.length;
+        this.spans.push({
+          text: trimmed,
+          type: type || 'PERSON',
+          confidence: 1.0,
+          start,
+          end,
+          isUserAdded: true
+        });
+        start = this.currentRawText.indexOf(trimmed, end);
+      }
     }
 
     this.recomputeMask();
@@ -947,6 +964,12 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 <div class="text-[10px] font-mono ${gatePassed ? 'text-emerald-400' : 'text-amber-300'} font-bold leading-tight">
                   ${gatePassed ? (this.approvedTokens.size > 0 ? `✓ All detected secrets masked. ${this.approvedTokens.size} approved by you.` : '✓ All detected secrets masked. 0 items need review.') : `⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.`}
                 </div>
+                ${this.approvedTokens.size > 0 ? `
+                  <div class="text-[9px] text-amber-300 font-mono flex justify-between items-center bg-amber-950/40 px-1 py-0.5 rounded border border-amber-800/50">
+                    <span>Gate Approval:</span>
+                    <b class="text-amber-400">${this.approvedTokens.size} approved by you</b>
+                  </div>
+                ` : ''}
 
                 <div class="text-[10px] text-gray-400 flex justify-between items-center">
                   <span>Outbound Egress:</span><b class="text-gray-200">${this.maskedText.length} B</b>
@@ -969,7 +992,14 @@ Notice: Insurance claim pending authorization with BCBS.`;
                       ${this.currentAudit.itemsNeedingReview.map(item => `
                         <div class="p-1 bg-[#10141D] border border-amber-800/80 rounded space-y-0.5 shadow">
                           <div class="flex items-center justify-between">
-                            <span class="text-amber-400 font-bold text-[8px] uppercase">[${item.type}]</span>
+                            <div class="flex items-center space-x-1.5 shrink-0">
+                              <span class="text-amber-400 font-bold text-[8px] uppercase">[${item.type}]</span>
+                              ${item.isMissedByScanner ? `
+                                <span class="text-[7.5px] font-bold px-1 py-0.2 rounded bg-amber-950/90 text-amber-300 border border-amber-600/60 tracking-tight">
+                                  ⚠️ Missed by scanner, caught by gate
+                                </span>
+                              ` : ''}
+                            </div>
                             <div class="flex items-center space-x-1 shrink-0">
                               <button class="btn-shield-item px-1.5 py-0.5 bg-[#B3261E] hover:bg-red-700 text-white rounded font-bold transition cursor-pointer text-[8px]" data-token="${item.token}" data-type="${item.type}" title="Shield into Vault">
                                 🛡️ Shield
@@ -1431,6 +1461,22 @@ Notice: Insurance claim pending authorization with BCBS.`;
           btnDownloadNano.removeAttribute('disabled');
           btnDownloadNano.classList.remove('opacity-60', 'cursor-not-allowed');
         }
+      });
+    }
+
+    const btnDemoPlantedMiss = document.getElementById('btn-demo-planted-miss');
+    if (btnDemoPlantedMiss) {
+      btnDemoPlantedMiss.addEventListener('click', () => {
+        const samplePlantedLines = [
+          "She turned forty-three last spring.",
+          "Her husband Ramesh Kumar works at the same hospital.",
+          "Lives above the bakery on Station Road, second floor."
+        ].join('\n');
+        if (!this.currentRawText.includes('turned forty-three')) {
+          this.currentRawText += `\n\n=== Personal Notes ===\n${samplePlantedLines}\n`;
+        }
+        this.runOnDeviceScan();
+        drawer?.classList.add('translate-y-full');
       });
     }
 

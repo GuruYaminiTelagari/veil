@@ -87,6 +87,14 @@ export class LocalVault {
   }
 
   /**
+   * Checks whether an original secret exists in the vault.
+   */
+  public hasOriginal(originalText: string): boolean {
+    const key = this.normalizeKey(originalText);
+    return this.entries.has(key);
+  }
+
+  /**
    * Resolves a codename to its original secret value.
    */
   public resolveCodename(codename: string): VaultEntry | undefined {

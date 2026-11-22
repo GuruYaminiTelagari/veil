@@ -70,6 +70,19 @@ export function renderJudgeDrawer(
         </button>
       </div>
 
+      <!-- Demo Support: Planted Scanner Miss -->
+      <div class="bg-[#111620] p-3 rounded border border-gray-800 flex items-center justify-between">
+        <div>
+          <div class="text-[10px] font-bold text-amber-300 uppercase">Demo: Planted Scanner Miss</div>
+          <div class="text-[10px] text-gray-400 mt-0.5">
+            Inserts conversational lines the scanner misses to demonstrate independent Customs Gate detection.
+          </div>
+        </div>
+        <button id="btn-demo-planted-miss" class="px-3 py-1.5 rounded text-[11px] font-bold bg-amber-600 hover:bg-amber-500 active:bg-amber-700 text-black transition cursor-pointer flex items-center space-x-1 shadow">
+          <span>🎯 Demo: planted miss</span>
+        </button>
+      </div>
+
       <!-- Live Controls for Judges -->
       <div class="space-y-2.5 bg-[#111620] p-3 rounded border border-gray-800">
         <div class="text-[10px] font-bold text-amber-300 uppercase tracking-wide">Judge Forced Inference Overrides</div>

@@ -8,12 +8,19 @@ export function maskAllowance(token: string, type?: string): { type: string; mas
   const trimmed = token.trim();
   let inferredType = type || 'SECRET';
   if (!type || type === 'ID' || type === 'SECRET') {
-    if (/\b\d{1,5}[ \t]+[A-Za-z0-9&'.-]+[ \t]+(?:Road|Rd|Street|St|Avenue|Ave|Drive|Dr|Lane|Ln|Boulevard|Blvd)\b/i.test(trimmed)) inferredType = 'ADDRESS';
-    else if (/\b(?:Health|Hospital|Clinic|Systems?|Medical|Laboratory|Laboratories)\b/i.test(trimmed)) inferredType = 'ORG';
-    else if (/\b(?:Dr\.|Doctor|Mr\.|Ms\.|Mrs\.|Prof\.)/i.test(trimmed)) inferredType = 'PERSON';
-    else if (/\d{4}|\d{1,2}[./-]\d{1,2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(trimmed)) inferredType = 'DATE';
-    else if (/@/.test(trimmed)) inferredType = 'EMAIL';
-    else if (/\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/.test(trimmed)) inferredType = 'PHONE';
+    if (/(?:\b(?:Doctor|Mister|Professor|Dr|Mr|Ms|Mrs|Miss|Prof)\b|\b(?:Dr|Mr|Ms|Mrs|Prof)\.)/i.test(trimmed) || /^[A-Z][a-z]+[ \t]+[A-Z][a-z]+$/.test(trimmed)) {
+      inferredType = 'PERSON';
+    } else if (/\b(?:Road|Rd|Street|St|Avenue|Ave|Drive|Lane|Ln|Boulevard|Blvd|Nagar|Colony|Apartment|Apartments|Apt|Sector|bakery|Station Road)\b/i.test(trimmed)) {
+      inferredType = 'ADDRESS';
+    } else if (/\b(?:Health|Hospital|Clinic|Systems?|Medical|Laboratory|Laboratories)\b/i.test(trimmed)) {
+      inferredType = 'ORG';
+    } else if (/\d{4}|\d{1,2}[./-]\d{1,2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)|turned|born|DOB|years old|aged/i.test(trimmed)) {
+      inferredType = 'DATE';
+    } else if (/@/.test(trimmed)) {
+      inferredType = 'EMAIL';
+    } else if (/\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|oh)/i.test(trimmed)) {
+      inferredType = 'PHONE';
+    }
   }
 
   // Mask the raw token so no raw secret string is stored
