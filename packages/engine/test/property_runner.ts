@@ -11,7 +11,9 @@ import {
   isValidLuhn,
   isValidIBAN,
   decideExecutionRoute,
-  ReceiptBuilder
+  ReceiptBuilder,
+  buildOfflineRulesSummary,
+  maskAllowance
 } from '../src/index.ts';
 import type { SensitiveSpan } from '../src/types.ts';
 
@@ -245,7 +247,9 @@ test('Property 9: Approved Tokens Invariant — human-in-the-loop approval allow
   receiptBuilder.setRoute('HYBRID');
   receiptBuilder.setOutcome('SUCCESS');
   const receipt = receiptBuilder.build();
-  assert.ok(receipt.approvedTokens && receipt.approvedTokens.includes('14 MG Road'), 'Receipt must record user approval');
+  assert.ok(receipt.approvedTokens && receipt.approvedTokens.some(t => t.includes('14***ad')), 'Receipt must record user approval in masked format');
+  assert.ok(!receipt.approvedTokens.includes('14 MG Road'), 'Receipt must NEVER record raw secret');
+  assert.ok(receipt.approvedAllowances && receipt.approvedAllowances.some(a => a.masked === '14***ad'));
 });
 
 test('Property 10: Oracle Placeholder Token Integrity & Generic Stand-in Warning Check', () => {
@@ -320,7 +324,7 @@ PATIENT NAME: Eleanor Vance                 DOB: 04/18/1982`;
   const vault = new LocalVault();
   const maskRes = maskText(doc, spans, vault, 'Strict');
 
-  const headerOrgSpan = maskRes.spans.find(s => s.text === 'METROPOLITAN GENERAL HEALTH SYSTEM');
+  const headerOrgSpan = maskRes.spans.find(s => s.text.includes('METROPOLITAN GENERAL HEALTH SYSTEM'));
   assert.ok(headerOrgSpan, 'Must detect document header organization span');
   assert.strictEqual(headerOrgSpan.type, 'ORG');
 
@@ -355,4 +359,91 @@ test('Property 13: Detector Match Invariant — no payload containing a detector
     assert.strictEqual(payload.auditPassed, true, 'Audit must pass when token is explicitly allowed');
     assert.ok(payload.charsSent > 0);
   }
+});
+
+test('Property 14: Offline Rules-Based Summary — extracts document flags without stand-in or parsing warnings', () => {
+  const labDoc = `METROPOLITAN GENERAL HEALTH SYSTEM
+CLINICAL LABORATORY SERVICES — CONFIDENTIAL PATIENT RECORD
+Fasting Blood Glucose            138 mg/dL          70 - 99 mg/dL          HIGH
+Hemoglobin A1c                   6.8 %              < 5.7 %                HIGH
+Total Cholesterol                192 mg/dL          < 200 mg/dL            NORMAL
+LDL Cholesterol                  118 mg/dL          < 100 mg/dL            BORDERLINE`;
+
+  const summary = buildOfflineRulesSummary(labDoc, 'Summarize lab tests');
+  assert.ok(summary.startsWith('### 📋 Rules-Based Offline Summary'), 'Must have clear offline summary header');
+  assert.ok(summary.includes('Fasting Blood Glucose') && summary.includes('138 mg/dL') && summary.includes('HIGH'), 'Must extract HIGH Glucose');
+  assert.ok(summary.includes('Hemoglobin A1c') && summary.includes('6.8 %'), 'Must extract HIGH HbA1c');
+  assert.ok(summary.includes('Total Cholesterol') && summary.includes('192 mg/dL'), 'Must extract NORMAL Cholesterol');
+  assert.ok(summary.includes('LDL Cholesterol') && summary.includes('118 mg/dL') && summary.includes('BORDERLINE'), 'Must extract BORDERLINE LDL');
+  assert.ok(summary.includes('This is not a diagnosis'), 'Must include safety disclaimer');
+
+  // Verify that unsealResponse does NOT generate stand-in warnings or payload omissions on offline rules summary
+  const vault = new LocalVault();
+  const unseal = unsealResponse(summary, vault, undefined, true);
+  assert.strictEqual(unseal.hasGenericStandIns, false, 'Offline rules summary must not trigger generic stand-in warning');
+  assert.strictEqual(unseal.allPayloadTokensHandled, true, 'Offline rules summary must not report unhandled payload tokens');
+  assert.strictEqual(unseal.isOfflineRulesFallback, true, 'Must preserve isOfflineRulesFallback flag');
+});
+
+test('Property 15: Exported JSON Ledger & Firestore Metadata Privacy — never contains raw approved PII', () => {
+  const rawAllowedItems = ['14 MG Road', 'Dr. Sterling Private Cell', '9482-10492-X'];
+  const builder = new ReceiptBuilder('medical');
+  builder.setRoute('HYBRID_OPTIMAL');
+  builder.setMaskStats(5, 420, 1200, 8);
+  builder.recordStep('Customs Gate Audit', 'DEVICE', 2, 420, 420);
+  builder.recordStep('Cloud Reasoning', 'CLOUD', 120, 420, 300);
+  builder.setApprovedTokens(rawAllowedItems);
+  builder.setOutcome('SUCCESS');
+
+  const receipt = builder.build();
+
+  // 1. In BorderReceipt, approvedTokens must be in masked form only
+  for (const raw of rawAllowedItems) {
+    assert.ok(!receipt.approvedTokens?.includes(raw), `Receipt approvedTokens must NEVER contain raw value: ${raw}`);
+    const jsonStr = JSON.stringify(receipt);
+    assert.ok(!jsonStr.includes(raw), `Exported JSON ledger must NEVER contain raw value: ${raw}`);
+  }
+
+  // 2. approvedAllowances must have { type, masked }
+  assert.ok(receipt.approvedAllowances && receipt.approvedAllowances.length === 3);
+  for (const a of receipt.approvedAllowances) {
+    assert.ok(a.masked.includes('***'), 'Approved allowance must be masked with ***');
+    assert.ok(a.type, 'Approved allowance must have type');
+  }
+
+  // 3. In Firestore metadata, raw values must never appear
+  const firestoreMeta = ReceiptBuilder.toFirestoreMetadata(receipt);
+  const firestoreJson = JSON.stringify(firestoreMeta);
+  for (const raw of rawAllowedItems) {
+    assert.ok(!firestoreJson.includes(raw), `Firestore metadata must NEVER contain raw value: ${raw}`);
+  }
+  assert.strictEqual(firestoreMeta.masked, 5);
+  assert.strictEqual(firestoreMeta.occurrences, 8);
+});
+
+test('Property 16: Multi-line Organization Span Merging — merges multi-line headers into single ORG span', () => {
+  const doc = `METROPOLITAN GENERAL HEALTH SYSTEM\nCLINICAL LABORATORY SERVICES\nRecord of Patient`;
+  const spans: SensitiveSpan[] = [
+    { start: 0, end: 34, text: 'METROPOLITAN GENERAL HEALTH SYSTEM', type: 'ORG', confidence: 0.99 },
+    { start: 35, end: 63, text: 'CLINICAL LABORATORY SERVICES', type: 'ORG', confidence: 0.95 }
+  ];
+
+  const merged = deduplicateAndMergeSpans(spans, doc);
+  assert.strictEqual(merged.length, 1, 'Multi-line organization spans across newline must merge into one span');
+  assert.strictEqual(merged[0].type, 'ORG');
+  assert.strictEqual(merged[0].start, 0);
+  assert.strictEqual(merged[0].end, 63);
+  assert.strictEqual(merged[0].text, 'METROPOLITAN GENERAL HEALTH SYSTEM\nCLINICAL LABORATORY SERVICES');
+});
+
+test('Property 17: Border Receipt Metrics & Unified Count Format — "N secrets, M occurrences"', () => {
+  const builder = new ReceiptBuilder('contract');
+  builder.setMaskStats(7, 350, 900, 11);
+  const receipt = builder.build();
+
+  assert.strictEqual(receipt.maskedCount, 7, 'maskedCount represents distinct secrets in vault');
+  assert.strictEqual(receipt.occurrencesCount, 11, 'occurrencesCount represents total occurrences in document');
+
+  const unifiedCountString = `${receipt.maskedCount} secrets, ${receipt.occurrencesCount} occurrences`;
+  assert.strictEqual(unifiedCountString, '7 secrets, 11 occurrences');
 });

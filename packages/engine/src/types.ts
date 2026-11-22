@@ -47,6 +47,11 @@ export interface MaskResult {
 
 declare const AuditedPayloadBrand: unique symbol;
 
+export interface MaskedAllowance {
+  type: string;
+  masked: string;
+}
+
 /**
  * Branded type ensuring NO payload can ever be sent to the cloud Oracle
  * unless stamped with an audit verification by the Customs Gate.
@@ -58,6 +63,7 @@ export type AuditedPayload = {
   readonly auditTimestamp: number;
   readonly auditPassed: boolean;
   readonly maskedCount: number;
+  readonly occurrencesCount?: number;
   readonly charsSent: number;
   readonly approvedTokens?: string[];
 };
@@ -94,14 +100,16 @@ export interface BorderReceipt {
   ts: number;
   caseFile: string;
   steps: StepRecord[];
-  maskedCount: number;
+  maskedCount: number; // unique secrets in vault
+  occurrencesCount?: number; // total redaction occurrences
   charsSent: number;
   charsKeptPrivate: number;
   onDevicePercentage: number;
   route: string;
   outcome: 'SUCCESS' | 'BLOCKED_LEAK' | 'FALLBACK_RULES' | 'OFFLINE_POUCH';
   closingLine: string;
-  approvedTokens?: string[];
+  approvedTokens?: string[]; // strictly masked representation only, e.g. "[ADDRESS] 14***ad"
+  approvedAllowances?: MaskedAllowance[];
 }
 
 export interface FirestoreReceiptMetadata {
@@ -109,9 +117,11 @@ export interface FirestoreReceiptMetadata {
   caseFile: string;
   steps: Array<{ name: string; brain: BrainSource; ms: number; charsIn: number; charsOut: number }>;
   masked: number;
+  occurrences?: number;
   charsSent: number;
   route: string;
   outcome: string;
+  approvedAllowances?: MaskedAllowance[];
 }
 
 export interface RemoteConfigPolicy {
@@ -132,6 +142,7 @@ export interface UnsealResult {
   genericStandInsFound: string[];
   unhandledPayloadTokens: string[];
   allPayloadTokensHandled: boolean;
+  isOfflineRulesFallback?: boolean;
 }
 
 export type CaseFileId = 'medical' | 'contract' | 'money' | 'reply';

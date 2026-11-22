@@ -58,19 +58,23 @@ export function checkPayloadTokensHandled(
 export function unsealResponse(
   cloudResponseText: string,
   vault: LocalVault,
-  payloadText?: string
+  payloadText?: string,
+  isOfflineRulesFallback?: boolean
 ): UnsealResult {
+  const isOffline = isOfflineRulesFallback || cloudResponseText.startsWith('### 📋 Rules-Based Offline Summary');
   let unsealedText = cloudResponseText;
   let unsealedCount = 0;
   const warnings: string[] = [];
   const hallucinations: string[] = [];
 
-  // Check for generic stand-in words (e.g. PATIENT, PHYSICIAN)
+  // Check for generic stand-in words (e.g. PATIENT, PHYSICIAN) only if not offline rules summary
   const standInMatches = new Set<string>();
-  let standInMatch: RegExpExecArray | null;
-  const standInRegex = new RegExp(GENERIC_STAND_IN_PATTERN.source, 'g');
-  while ((standInMatch = standInRegex.exec(cloudResponseText)) !== null) {
-    standInMatches.add(standInMatch[1]);
+  if (!isOffline) {
+    let standInMatch: RegExpExecArray | null;
+    const standInRegex = new RegExp(GENERIC_STAND_IN_PATTERN.source, 'g');
+    while ((standInMatch = standInRegex.exec(cloudResponseText)) !== null) {
+      standInMatches.add(standInMatch[1]);
+    }
   }
   const genericStandInsFound = Array.from(standInMatches);
   const hasGenericStandIns = genericStandInsFound.length > 0;
@@ -78,10 +82,10 @@ export function unsealResponse(
     warnings.push(`Warning: Model used generic stand-in(s) [${genericStandInsFound.join(', ')}] instead of preserving exact codename tokens.`);
   }
 
-  // Check payload tokens if payloadText is supplied
+  // Check payload tokens if payloadText is supplied and not offline rules summary
   let unhandledPayloadTokens: string[] = [];
   let allPayloadTokensHandled = true;
-  if (payloadText) {
+  if (payloadText && !isOffline) {
     const check = checkPayloadTokensHandled(payloadText, cloudResponseText);
     unhandledPayloadTokens = check.unhandled;
     allPayloadTokensHandled = check.allHandled;
@@ -99,6 +103,8 @@ export function unsealResponse(
     tokensFound.add(match[1]);
   }
 
+  const isJson = cloudResponseText.trim().startsWith('{') || cloudResponseText.trim().startsWith('```');
+
   for (const token of tokensFound) {
     const entry = vault.resolveCodename(token);
     if (entry) {
@@ -107,7 +113,7 @@ export function unsealResponse(
       const replaceRegex = new RegExp(`\\b${tokenEscaped}\\b`, 'g');
       unsealedText = unsealedText.replace(replaceRegex, () => {
         unsealedCount++;
-        return entry.originalText;
+        return isJson ? entry.originalText.replace(/\r?\n/g, ' ') : entry.originalText;
       });
     } else {
       // Hallucinated codename: token resembles a codename (e.g. PERSON_Z) but is absent from the vault
@@ -124,6 +130,7 @@ export function unsealResponse(
     hasGenericStandIns,
     genericStandInsFound,
     unhandledPayloadTokens,
-    allPayloadTokensHandled
+    allPayloadTokensHandled,
+    isOfflineRulesFallback: isOffline
   };
 }

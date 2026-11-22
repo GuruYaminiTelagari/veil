@@ -32,7 +32,7 @@ export function renderReceiptHTML(receipt: BorderReceipt): string {
       <!-- Header -->
       <div class="text-center pb-3 border-b border-black">
         <div class="text-base font-black tracking-widest uppercase">BORDER RECEIPT</div>
-        <div class="text-[10px] text-gray-600 font-sans tracking-tight">Veil Customs Authority #BuildHybridAI</div>
+        <div class="text-[10px] text-gray-600 font-sans tracking-tight">Veil Customs Authority</div>
         <div class="text-[10px] text-gray-500 mt-1">${dateStr} UTC</div>
         <div class="text-[9px] text-gray-400">ID: ${receipt.id}</div>
       </div>
@@ -53,7 +53,7 @@ export function renderReceiptHTML(receipt: BorderReceipt): string {
       <div class="py-2 mt-2 border-t border-black space-y-1 text-xs">
         <div class="flex justify-between">
           <span class="text-gray-600">Protected in Vault:</span>
-          <span class="font-bold text-emerald-700">${receipt.maskedCount} secrets</span>
+          <span class="font-bold text-emerald-700">${receipt.maskedCount} secrets, ${receipt.occurrencesCount || receipt.maskedCount} occurrences</span>
         </div>
         <div class="flex justify-between">
           <span class="text-gray-600">Outbound Payload:</span>
@@ -69,7 +69,7 @@ export function renderReceiptHTML(receipt: BorderReceipt): string {
         </div>
         ${receipt.approvedTokens && receipt.approvedTokens.length > 0 ? `
         <div class="flex justify-between items-start text-amber-900 bg-amber-50 p-1.5 rounded border border-amber-200 mt-1">
-          <span class="text-amber-800 font-bold">Approved Allowances:</span>
+          <span class="text-amber-800 font-bold">Approved by You:</span>
           <span class="font-mono text-right max-w-[140px] truncate" title="${receipt.approvedTokens.join(', ')}">${receipt.approvedTokens.join(', ')}</span>
         </div>
         ` : ''}
@@ -81,7 +81,7 @@ export function renderReceiptHTML(receipt: BorderReceipt): string {
           "${receipt.closingLine}"
         </div>
         <div class="text-[9px] text-gray-500 mt-2 font-mono">
-          Routed through Firebase AI Logic.
+          Routed through Firebase AI Logic · Built for #BuildHybridAI 2026
         </div>
       </div>
 

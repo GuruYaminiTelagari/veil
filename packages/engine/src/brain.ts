@@ -55,6 +55,63 @@ CRITICAL INSTRUCTIONS FOR CODENAME TOKENS:
 2. You MUST reproduce all placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words (such as "patient", "physician", "doctor", "client", "customer", "PATIENT", "PHYSICIAN").
 3. Do NOT comment on privacy, data protection, redaction, or placeholders. Simply provide the requested reasoning directly.`;
 
+/**
+ * Builds a deterministic rules-based summary from the document's own flags.
+ * Used when the on-device Gemini Nano model is unavailable.
+ */
+export function buildOfflineRulesSummary(sanitizedText: string, prompt: string): string {
+  const lines = sanitizedText.split('\n');
+  const flagged: Array<{ test: string; value: string; range: string; flag: string }> = [];
+  const normal: Array<{ test: string; value: string; range: string }> = [];
+
+  for (const line of lines) {
+    const match = line.match(/^([A-Za-z0-9\s()&/.-]+?)\s{2,}([0-9.<>]+\s*[a-zA-Z0-9^/%]+)\s{2,}([0-9.<> -]+\s*[a-zA-Z0-9^/%]+)\s{2,}(NORMAL|HIGH|ELEVATED|BORDERLINE|LOW|CRITICAL|ABNORMAL)(.*)$/i);
+    if (match) {
+      const test = match[1].trim();
+      const value = match[2].trim();
+      const range = match[3].trim();
+      const flag = match[4].trim().toUpperCase();
+      if (flag === 'NORMAL') {
+        normal.push({ test, value, range });
+      } else {
+        flagged.push({ test, value, range, flag });
+      }
+    }
+  }
+
+  if (flagged.length > 0 || normal.length > 0) {
+    const flaggedList = flagged.map(f => `- **${f.test}**: \`${f.value}\` (Standard Interval: \`${f.range}\`) — **${f.flag} [!]**`).join('\n');
+    const normalList = normal.map(n => `- **${n.test}**: \`${n.value}\` (\`${n.range}\`)`).join('\n');
+
+    return `### 📋 Rules-Based Offline Summary (No On-Device Model)
+> ℹ️ **Simple Offline Summary Note:** The on-device Gemini Nano model is currently unavailable on this device. This summary is generated deterministically by local extraction rules based on the document's own flags (HIGH, ELEVATED, BORDERLINE) without AI inference. This is not a diagnosis.
+
+#### 🚨 Flagged Findings Requiring Attention (${flagged.length}):
+${flaggedList || '- *No abnormal values flagged.*'}
+
+#### ✓ Normal & Reassuring Markers (${normal.length}):
+${normalList || '- *No standard normal values detected.*'}
+
+#### 💬 Next Steps:
+- Review these out-of-range indicators (${flagged.map(f => f.test).join(', ')}) with your attending clinician.`;
+  }
+
+  // Fallback for non-table documents (e.g. contracts or general text)
+  const significantLines = lines
+    .map(l => l.trim())
+    .filter(l => l.length > 20 && !l.startsWith('===') && !l.startsWith('---') && /\b(?:recommend|impression|summary|clause|liability|notice|agreement|flag|attention)\b/i.test(l))
+    .slice(0, 5);
+
+  return `### 📋 Rules-Based Offline Summary (No On-Device Model)
+> ℹ️ **Simple Offline Summary Note:** The on-device Gemini Nano model is currently unavailable on this device. This summary is generated deterministically by local extraction rules without AI inference.
+
+#### Key Document Excerpts:
+${significantLines.map(l => `- ${l}`).join('\n') || '- Document text quarantined in on-device vault.'}
+
+#### 💬 Status:
+- Securely processed in local vault. Connect to network or enable Gemini Nano for AI synthesis.`;
+}
+
 export class BrainOrchestrator {
   private app: any = null;
   private aiInstance: any = null;
@@ -307,29 +364,48 @@ export class BrainOrchestrator {
 
   /**
    * Small-Brain Local Answer.
-   * Used when offline or when Remote Config kill switch cloud_enabled is false.
+   * Used when offline or when Remote Config kill switch cloud_enabled is false, or Force Device.
    * Mode: ONLY_ON_DEVICE.
+   * If Prompt API is available, uses it. Otherwise shows a clearly labeled rules-based summary.
    */
   public async callSmallBrain(
     sanitizedText: string,
     prompt: string
-  ): Promise<{ text: string; ms: number; brain: 'DEVICE' }> {
+  ): Promise<{ text: string; ms: number; brain: 'DEVICE'; isOfflineRulesFallback?: boolean }> {
     const startTime = Date.now();
 
-    // Local deterministic synthesis
-    const localSummary = `[ON-DEVICE VAULT ANALYSIS - OFFLINE SMALL BRAIN]
-Document processed in secure device quarantine.
-Summary of sanitized structure:
-- Codenames identified: ${(sanitizedText.match(/[A-Z]+_[A-Z0-9]+/g) || []).length} tokens.
-- Content digest: ${sanitizedText.slice(0, 180)}...
-- Recommendation: Connection is offline. High-order synthesis is paused. Core entities secured in local vault.`;
+    // 1. If Chrome Built-in Prompt API / window.ai is available, use it!
+    if (typeof window !== 'undefined') {
+      const win = window as any;
+      if (win.ai && win.ai.languageModel) {
+        try {
+          const session = await win.ai.languageModel.create({
+            systemPrompt: 'You are an on-device clinical and document assistant. Reproduce codenames exactly and summarize findings safely.'
+          });
+          const response = await session.prompt(`Task:\n${prompt}\n\nDocument:\n${sanitizedText}`);
+          if (response && response.trim()) {
+            return {
+              text: response.trim(),
+              ms: Date.now() - startTime,
+              brain: 'DEVICE',
+              isOfflineRulesFallback: false
+            };
+          }
+        } catch (err) {
+          console.warn('Chrome Prompt API execution fallback to rules summary:', err);
+        }
+      }
+    }
 
-    await new Promise(r => setTimeout(r, 120));
+    // 2. Fallback: Clearly labeled rules-based summary built from document flags
+    await new Promise(r => setTimeout(r, 60));
+    const summary = buildOfflineRulesSummary(sanitizedText, prompt);
 
     return {
-      text: localSummary,
+      text: summary,
       ms: Date.now() - startTime,
-      brain: 'DEVICE'
+      brain: 'DEVICE',
+      isOfflineRulesFallback: true
     };
   }
 

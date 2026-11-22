@@ -296,8 +296,24 @@ export function renderUnsealedOutput(
         return htmlPrefix + renderMedicalLabCards(parsed);
       }
     } catch {
-      // JSON parse error handled below
+      try {
+        // Repair any unescaped newlines inside string literals (e.g. from multi-line unsealed organization headers)
+        const repaired = jsonString.replace(/"([^"\\]*(?:\\.[^"\\]*)*)"/g, (_, inner) => {
+          return '"' + inner.replace(/\r?\n/g, ' ') + '"';
+        });
+        const parsed = JSON.parse(repaired);
+        if (parsed && (parsed.needsAttention || parsed.normal || parsed.questionsForDoctor || parsed.safetyNote)) {
+          return htmlPrefix + renderMedicalLabCards(parsed);
+        }
+      } catch {
+        // JSON parse error handled below
+      }
     }
+  }
+
+  // If this is an offline rules summary or flagged as offline fallback, render directly without clinical card parsing notice
+  if (trimmed.startsWith('### 📋 Rules-Based Offline Summary') || unsealResult?.isOfflineRulesFallback) {
+    return htmlPrefix + renderSafeMarkdown(rawText);
   }
 
   // If this was expected to be a medical lab response, render an honest fallback notice instead of raw JSON

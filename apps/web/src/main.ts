@@ -457,8 +457,9 @@ Notice: Insurance claim pending authorization with BCBS.`;
     const auditedPayload = sealAndAuthorizePayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault, this.approvedTokens);
 
     // 5. Send to Cloud Oracle or Small Brain
+    let isOfflineFallback = false;
     if (route.useCloudForReasoning) {
-      this.cloudResponse = 'Streaming from Cloud Oracle...';
+      this.cloudResponse = 'Starting secure cloud reasoning...';
       this.render();
 
       let streamBuffer = '';
@@ -475,21 +476,23 @@ Notice: Insurance claim pending authorization with BCBS.`;
       this.render();
 
       const localResult = await brain.callSmallBrain(auditedPayload.sanitizedText, auditedPayload.systemPrompt);
-      receiptBuilder.recordStep('Small-Brain Local Reasoning', 'DEVICE', localResult.ms, auditedPayload.sanitizedText.length, localResult.text.length);
+      isOfflineFallback = !!localResult.isOfflineRulesFallback;
+      const stepName = isOfflineFallback ? 'Offline Rules Extraction' : 'Small-Brain Local Reasoning';
+      receiptBuilder.recordStep(stepName, 'DEVICE', localResult.ms, auditedPayload.sanitizedText.length, localResult.text.length);
       this.cloudResponse = localResult.text;
     }
 
     // 6. On-Device Unseal & Verification
     const unsealStart = Date.now();
-    const unsealRes = unsealResponse(this.cloudResponse, this.vault, auditedPayload.sanitizedText);
+    const unsealRes = unsealResponse(this.cloudResponse, this.vault, auditedPayload.sanitizedText, isOfflineFallback);
     receiptBuilder.recordStep('On-Device Unseal & Verify', 'DEVICE', Date.now() - unsealStart, this.cloudResponse.length, unsealRes.unsealedText.length);
 
     this.unsealResult = unsealRes;
     this.unsealedResponse = unsealRes.unsealedText;
 
     // Complete Receipt
-    receiptBuilder.setMaskStats(this.vault.size(), auditedPayload.charsSent, this.currentRawText.length);
-    receiptBuilder.setOutcome('SUCCESS');
+    receiptBuilder.setMaskStats(this.vault.size(), auditedPayload.charsSent, this.currentRawText.length, this.activeMaskSpans.length);
+    receiptBuilder.setOutcome(isOfflineFallback ? 'FALLBACK_RULES' : 'SUCCESS');
     this.activeReceipt = receiptBuilder.build();
     this.currentBrainMeter = this.activeReceipt.onDevicePercentage;
     this.saveReceipt(this.activeReceipt);
@@ -509,23 +512,63 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
   private renderOracleText() {
     const el = document.getElementById('oracle-streaming-content');
-    if (el) {
-      el.innerHTML = `
-        <div class="p-3 bg-[#121620] border border-blue-900/60 rounded space-y-2">
-          <div class="flex items-center space-x-2 text-sky-400 font-mono text-xs font-bold">
-            <div class="w-2 h-2 rounded-full bg-sky-400 animate-ping"></div>
-            <span>Cloud Oracle Reasoning in Progress...</span>
-            <span class="text-[10px] text-gray-400 font-normal">(${this.cloudResponse.length} chars streamed)</span>
+    if (!el) return;
+
+    const streamLen = this.cloudResponse.length;
+    let stageText = 'Analyzing sanitized clinical biomarkers...';
+    let stagePercent = 35;
+    if (streamLen > 250) {
+      stageText = 'Evaluating test intervals & out-of-range indicators...';
+      stagePercent = 65;
+    }
+    if (streamLen > 550) {
+      stageText = 'Formulating physician review recommendations...';
+      stagePercent = 85;
+    }
+    if (streamLen > 900) {
+      stageText = 'Finalizing clinical synthesis & verifying codename fidelity...';
+      stagePercent = 95;
+    }
+
+    el.innerHTML = `
+      <div class="p-3.5 bg-[#121620] border border-blue-900/60 rounded space-y-3 font-sans">
+        <div class="flex items-center justify-between text-sky-400 font-mono text-xs font-bold border-b border-gray-800 pb-2">
+          <div class="flex items-center space-x-2">
+            <div class="w-2.5 h-2.5 rounded-full bg-sky-400 animate-ping"></div>
+            <span>Cloud Oracle Synthesis in Progress...</span>
           </div>
-          <div class="h-1.5 w-full bg-gray-800 rounded-full overflow-hidden">
-            <div class="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full animate-pulse" style="width: 80%;"></div>
+          <span class="text-[10px] text-gray-400 font-normal">(${streamLen} B received)</span>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="flex justify-between text-[11px] font-mono">
+            <span class="text-gray-300 flex items-center space-x-1.5">
+              <span class="text-sky-400">⚡</span>
+              <span>${stageText}</span>
+            </span>
+            <span class="text-sky-400 font-bold">${stagePercent}%</span>
           </div>
-          <div class="font-mono text-xs text-gray-300 max-h-48 overflow-y-auto whitespace-pre-wrap opacity-90 border-t border-gray-800 pt-1.5 select-text">
-            ${this.escapeHtml(this.cloudResponse)}
+          <div class="h-2 w-full bg-gray-800 rounded-full overflow-hidden">
+            <div class="h-full bg-gradient-to-r from-blue-500 via-indigo-500 to-sky-400 rounded-full transition-all duration-300" style="width: ${stagePercent}%;"></div>
           </div>
         </div>
-      `;
-    }
+
+        <div class="grid grid-cols-3 gap-2 pt-1 font-mono text-[10px]">
+          <div class="p-1.5 bg-[#0D1117] rounded border border-gray-800 text-center">
+            <div class="text-emerald-400 font-bold">✓ ZERO PII</div>
+            <div class="text-gray-500 text-[9px]">Only Codenames Sent</div>
+          </div>
+          <div class="p-1.5 bg-[#0D1117] rounded border border-gray-800 text-center">
+            <div class="text-sky-400 font-bold">⚡ CLOUD</div>
+            <div class="text-gray-500 text-[9px]">Firebase AI Logic</div>
+          </div>
+          <div class="p-1.5 bg-[#0D1117] rounded border border-gray-800 text-center">
+            <div class="text-amber-400 font-bold">🔒 ON-DEVICE</div>
+            <div class="text-gray-500 text-[9px]">Ready to Unseal</div>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   private resetDemo() {
@@ -574,10 +617,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
               <span class="w-4 h-4 rounded-full bg-[#B3261E] border border-amber-300 shadow-[0_0_8px_#B3261E]"></span>
               <h1 class="text-lg font-black tracking-widest text-[#F4EFE6] uppercase font-serif">VEIL</h1>
             </div>
-            <span class="text-xs text-amber-400 font-mono hidden md:inline px-2 py-0.5 bg-gray-900 border border-gray-700 rounded">
-              #BuildHybridAI 2026
-            </span>
-            <span class="text-xs text-gray-400 font-sans italic hidden lg:inline">
+            <span class="text-xs text-gray-400 font-sans italic hidden md:inline">
               "The cloud thinks. Your device keeps the secrets."
             </span>
           </div>
@@ -690,7 +730,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
                     ${this.renderDossierHTML()}
                   </div>
                 ` : `
-                  <textarea id="raw-document-input" class="flex-1 min-h-0 w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs p-2.5 border-2 border-gray-400 rounded focus:border-black outline-none leading-relaxed select-text resize-none">${this.currentRawText}</textarea>
+                  <textarea id="raw-document-input" wrap="soft" style="white-space: pre-wrap;" class="flex-1 min-h-0 w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs p-2.5 border-2 border-gray-400 rounded focus:border-black outline-none leading-relaxed select-text resize-none">${this.escapeHtml(this.currentRawText)}</textarea>
                 `}
               </div>
 
@@ -705,13 +745,10 @@ Notice: Insurance claim pending authorization with BCBS.`;
               <!-- COLLAPSIBLE CHIPS PANEL (COMPACT BY DEFAULT) -->
               <div class="p-2 bg-[#EAE4D9] rounded border border-gray-400 font-mono text-xs shrink-0">
                 <div class="flex items-center justify-between">
-                  <div class="flex items-center space-x-1.5 truncate">
+                  <div class="flex items-center space-x-1.5 shrink-0">
                     <span class="font-bold uppercase text-[10px] text-gray-800 shrink-0">Vault Redactions:</span>
-                    <span class="text-[10px] text-amber-900 font-bold bg-[#FAF8F5] px-1.5 py-0.2 rounded border border-gray-300 shrink-0">
-                      ${this.vault.size()} Secrets Shielded
-                    </span>
-                    <span class="text-[9px] text-gray-600 truncate max-w-[140px]">
-                      (${this.activeMaskSpans.slice(0, 3).map(s => s.text).join(', ')}${this.activeMaskSpans.length > 3 ? '...' : ''})
+                    <span id="vault-summary-counter" class="text-[10px] text-amber-900 font-bold bg-[#FAF8F5] px-1.5 py-0.2 rounded border border-gray-300 shrink-0">
+                      ${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences
                     </span>
                   </div>
                   <div class="flex items-center space-x-1.5 shrink-0">
@@ -784,7 +821,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
             <div class="pt-2 border-t border-gray-400 mt-2 flex items-center justify-between text-xs font-mono text-gray-700 shrink-0">
               <span>Desk Lamp: <b class="text-amber-800">${isOffline ? 'ACTIVE (Quarantined)' : 'NORMAL'}</b></span>
-              <span>Local Vault: <b class="text-amber-900 font-bold">${this.vault.size()} Secrets Protected</b></span>
+              <span>Local Vault: <b id="vault-bottom-counter" class="text-amber-900 font-bold">${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences</b></span>
             </div>
           </section>
 
@@ -823,14 +860,20 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 </div>
 
                 <div class="text-[10px] font-mono ${gatePassed ? 'text-emerald-400' : 'text-amber-300'} font-bold leading-tight">
-                  ${gatePassed ? '✓ All detected secrets masked. 0 items need review.' : `⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.`}
+                  ${gatePassed ? (this.approvedTokens.size > 0 ? `✓ All detected secrets masked. ${this.approvedTokens.size} approved by you.` : '✓ All detected secrets masked. 0 items need review.') : `⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.`}
                 </div>
 
-                <div class="text-[10px] text-gray-400 flex justify-between">
+                <div class="text-[10px] text-gray-400 flex justify-between items-center">
                   <span>Outbound Egress:</span><b class="text-gray-200">${this.maskedText.length} B</b>
                 </div>
-                <div class="text-[10px] text-gray-400 flex justify-between">
-                  <span>Protected Vault:</span><b class="text-amber-400">${this.vault.size()} Secrets</b>
+                <div class="text-[10px] text-gray-400 pt-0.5">
+                  <div class="flex justify-between items-center">
+                    <span>Protected Vault:</span>
+                    <b class="text-amber-400 font-bold">${this.vault.size()} secrets</b>
+                  </div>
+                  <div id="gate-vault-counter" class="text-[9px] text-amber-300/80 text-right font-mono">
+                    ${this.activeMaskSpans.length} occurrences
+                  </div>
                 </div>
 
                 <!-- INDEPENDENT AUDIT REVIEW ITEMS WITH CONTEXT HIGHLIGHTS -->
@@ -907,9 +950,11 @@ Notice: Insurance claim pending authorization with BCBS.`;
               <div class="flex flex-col h-[32%] min-h-[90px] shrink-0">
                 <div class="flex justify-between items-center text-[10px] font-mono text-gray-400 mb-1 shrink-0">
                   <span>WHAT LEAVES THE DEVICE (Sanitized Document Only):</span>
-                  ${gatePassed ? `
-                    <span class="text-emerald-400 font-bold text-[10px]">✓ All detected secrets masked. 0 items need review.</span>
+                  ${gatePassed ? (this.approvedTokens.size > 0 ? `
+                    <span class="text-emerald-400 font-bold text-[10px]">✓ All detected secrets masked. ${this.approvedTokens.size} approved by you.</span>
                   ` : `
+                    <span class="text-emerald-400 font-bold text-[10px]">✓ All detected secrets masked. 0 items need review.</span>
+                  `) : `
                     <span class="text-amber-400 font-bold text-[10px]">⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.</span>
                   `}
                 </div>
@@ -981,7 +1026,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
                         </div>
                       ` : `
                         <div class="text-[10px] text-gray-400 flex items-center justify-between">
-                          <span>Mapping active: <b>${this.vault.size()} vault secrets</b> ➔ codenames</span>
+                          <span>Mapping active: <b>${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences</b> ➔ codenames</span>
                           <span class="text-amber-400/90 text-[9px]">Click Expand Diff to inspect</span>
                         </div>
                       `}
@@ -1001,6 +1046,21 @@ Notice: Insurance claim pending authorization with BCBS.`;
             </div>
           </section>
         </main>
+
+        <footer class="bg-[#121620] border-t border-gray-800 px-6 py-1.5 flex items-center justify-between text-[11px] font-mono text-gray-400 shrink-0">
+          <div class="flex items-center space-x-3">
+            <span class="text-amber-400 font-bold">VEIL HYBRID AI ENGINE</span>
+            <span class="text-gray-600">|</span>
+            <span>Zero Raw PII Leaves Device</span>
+          </div>
+          <div class="flex items-center space-x-3">
+            <span class="text-gray-500">Local Vault & Border Authority</span>
+            <span class="text-gray-600">|</span>
+            <span class="text-amber-400/90 font-bold bg-gray-900 border border-gray-800 px-2 py-0.5 rounded">
+              Built for #BuildHybridAI 2026
+            </span>
+          </div>
+        </footer>
 
         ${
           this.activeReceipt
@@ -1171,8 +1231,21 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
     const textarea = document.getElementById('raw-document-input') as HTMLTextAreaElement;
     if (textarea) {
+      let rawDebounceTimer: any = null;
       textarea.addEventListener('input', () => {
         this.currentRawText = textarea.value;
+        if (rawDebounceTimer) clearTimeout(rawDebounceTimer);
+        rawDebounceTimer = setTimeout(() => {
+          this.recomputeMask();
+          const vc = document.getElementById('vault-summary-counter');
+          if (vc) vc.textContent = `${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences`;
+          const vbc = document.getElementById('vault-bottom-counter');
+          if (vbc) vbc.textContent = `${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences`;
+          const gc = document.getElementById('gate-vault-counter');
+          if (gc) gc.textContent = `${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences`;
+        }, 300);
+      });
+      textarea.addEventListener('blur', () => {
         this.runOnDeviceScan();
       });
     }

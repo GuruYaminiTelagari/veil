@@ -98,15 +98,18 @@ export function deduplicateAndMergeSpans(spans: SensitiveSpan[], originalText?: 
       continue;
     }
 
-    // Case 3: Adjacent tokens on the SAME line (e.g. "Metro Health" + "North" separated by space or hyphen)
-    if (span.start === prev.end || span.start === prev.end + 1) {
-      const charBetween = originalText && prev.end < originalText.length ? originalText[prev.end] : ' ';
-      const isSameLine = charBetween !== '\n' && charBetween !== '\r';
-      const isFacilityModifier = /^(?:North|South|East|West|Central|Main|Plaza|Branch|System|Systems|Center|Clinic|Hospital|Health|Group|Inc|LLC)$/i.test(span.text);
+    // Case 3: Adjacent or multi-line tokens (e.g. "Metro Health" + "North" or "METROPOLITAN GENERAL HEALTH SYSTEM\nCLINICAL LABORATORY")
+    if (span.start >= prev.end && span.start <= prev.end + 4) {
+      const between = originalText && originalText.length >= span.start ? originalText.slice(prev.end, span.start) : ' ';
+      const isWhitespace = /^\s*$/.test(between);
+      const isSameLine = !between.includes('\n') && !between.includes('\r');
+      const isFacilityModifier = /^(?:North|South|East|West|Central|Main|Plaza|Branch|System|Systems|Center|Clinic|Hospital|Health|Group|Inc|LLC|Services|Department)$/i.test(span.text);
+
+      // Merge multi-line organization spans into one span and one chip
       if (
-        isSameLine &&
-        ((prev.type === 'ORG' && (span.type === 'ORG' || isFacilityModifier)) ||
-        (span.type === 'ORG' && (prev.type === 'ORG' || FACILITY_WORDS_PATTERN.test(prev.text))))
+        isWhitespace &&
+        ((prev.type === 'ORG' && span.type === 'ORG') ||
+        (isSameLine && ((prev.type === 'ORG' && isFacilityModifier) || (span.type === 'ORG' && FACILITY_WORDS_PATTERN.test(prev.text)))))
       ) {
         prev.end = span.end;
         prev.type = 'ORG';

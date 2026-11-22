@@ -382,15 +382,18 @@ export function deduplicateAndMergeSpans(spans, originalText) {
       continue;
     }
 
-    // Case 3: Adjacent tokens on the SAME line (e.g. "Metro Health" + "North" separated by space or hyphen)
-    if (span.start === prev.end || span.start === prev.end + 1) {
-      const charBetween = originalText && prev.end < originalText.length ? originalText[prev.end] : ' ';
-      const isSameLine = charBetween !== '\n' && charBetween !== '\r';
-      const isFacilityModifier = /^(?:North|South|East|West|Central|Main|Plaza|Branch|System|Systems|Center|Clinic|Hospital|Health|Group|Inc|LLC)$/i.test(span.text);
+    // Case 3: Adjacent or multi-line tokens (e.g. "Metro Health" + "North" or "METROPOLITAN GENERAL HEALTH SYSTEM\nCLINICAL LABORATORY")
+    if (span.start >= prev.end && span.start <= prev.end + 4) {
+      const between = originalText && originalText.length >= span.start ? originalText.slice(prev.end, span.start) : ' ';
+      const isWhitespace = /^\s*$/.test(between);
+      const isSameLine = !between.includes('\n') && !between.includes('\r');
+      const isFacilityModifier = /^(?:North|South|East|West|Central|Main|Plaza|Branch|System|Systems|Center|Clinic|Hospital|Health|Group|Inc|LLC|Services|Department)$/i.test(span.text);
+
+      // Merge multi-line organization spans into one span and one chip
       if (
-        isSameLine &&
-        ((prev.type === 'ORG' && (span.type === 'ORG' || isFacilityModifier)) ||
-        (span.type === 'ORG' && (prev.type === 'ORG' || FACILITY_WORDS_PATTERN.test(prev.text))))
+        isWhitespace &&
+        ((prev.type === 'ORG' && span.type === 'ORG') ||
+        (isSameLine && ((prev.type === 'ORG' && isFacilityModifier) || (span.type === 'ORG' && FACILITY_WORDS_PATTERN.test(prev.text)))))
       ) {
         prev.end = span.end;
         prev.type = 'ORG';
@@ -774,18 +777,21 @@ export function checkPayloadTokensHandled(payloadText, cloudResponseText) {
   };
 }
 
-export function unsealResponse(cloudResponseText, vault, payloadText) {
+export function unsealResponse(cloudResponseText, vault, payloadText, isOfflineRulesFallback) {
+  const isOffline = isOfflineRulesFallback || (cloudResponseText && cloudResponseText.startsWith('### 📋 Rules-Based Offline Summary'));
   let unsealedText = cloudResponseText;
   let unsealedCount = 0;
   const warnings = [];
   const hallucinations = [];
 
-  // Check for generic stand-in words (e.g. PATIENT, PHYSICIAN)
+  // Check for generic stand-in words (e.g. PATIENT, PHYSICIAN) only if not offline rules summary
   const standInMatches = new Set();
-  let standInMatch;
-  const standInRegex = new RegExp(GENERIC_STAND_IN_PATTERN.source, 'g');
-  while ((standInMatch = standInRegex.exec(cloudResponseText)) !== null) {
-    standInMatches.add(standInMatch[1]);
+  if (!isOffline) {
+    let standInMatch;
+    const standInRegex = new RegExp(GENERIC_STAND_IN_PATTERN.source, 'g');
+    while ((standInMatch = standInRegex.exec(cloudResponseText)) !== null) {
+      standInMatches.add(standInMatch[1]);
+    }
   }
   const genericStandInsFound = Array.from(standInMatches);
   const hasGenericStandIns = genericStandInsFound.length > 0;
@@ -793,10 +799,10 @@ export function unsealResponse(cloudResponseText, vault, payloadText) {
     warnings.push(`Warning: Model used generic stand-in(s) [${genericStandInsFound.join(', ')}] instead of preserving exact codename tokens.`);
   }
 
-  // Check payload tokens if payloadText is supplied
+  // Check payload tokens if payloadText is supplied and not offline rules summary
   let unhandledPayloadTokens = [];
   let allPayloadTokensHandled = true;
-  if (payloadText) {
+  if (payloadText && !isOffline) {
     const check = checkPayloadTokensHandled(payloadText, cloudResponseText);
     unhandledPayloadTokens = check.unhandled;
     allPayloadTokensHandled = check.allHandled;
@@ -813,6 +819,8 @@ export function unsealResponse(cloudResponseText, vault, payloadText) {
     tokensFound.add(match[1]);
   }
 
+  const isJson = cloudResponseText && (cloudResponseText.trim().startsWith('{') || cloudResponseText.trim().startsWith('```'));
+
   for (const token of tokensFound) {
     const entry = vault.resolveCodename(token);
     if (entry) {
@@ -820,7 +828,7 @@ export function unsealResponse(cloudResponseText, vault, payloadText) {
       const replaceRegex = new RegExp(`\\b${tokenEscaped}\\b`, 'g');
       unsealedText = unsealedText.replace(replaceRegex, () => {
         unsealedCount++;
-        return entry.originalText;
+        return isJson ? entry.originalText.replace(/\r?\n/g, ' ') : entry.originalText;
       });
     } else {
       hallucinations.push(token);
@@ -836,7 +844,8 @@ export function unsealResponse(cloudResponseText, vault, payloadText) {
     hasGenericStandIns,
     genericStandInsFound,
     unhandledPayloadTokens,
-    allPayloadTokensHandled
+    allPayloadTokensHandled,
+    isOfflineRulesFallback: isOffline
   };
 }
 
@@ -920,6 +929,25 @@ export function decideExecutionRoute(docLength, isOnline, config = DEFAULT_REMOT
 // 7. BORDER RECEIPT BUILDER
 // ==========================================
 
+export function maskAllowance(rawToken, type = 'SECRET') {
+  const trimmed = rawToken.trim();
+  if (trimmed.length <= 4) {
+    return {
+      type,
+      masked: '***',
+      display: `[${type}] ***`
+    };
+  }
+  const prefix = trimmed.slice(0, 2);
+  const suffix = trimmed.slice(-2);
+  const maskedVal = `${prefix}***${suffix}`;
+  return {
+    type,
+    masked: maskedVal,
+    display: `[${type}] ${maskedVal}`
+  };
+}
+
 export class ReceiptBuilder {
   constructor(caseFile) {
     this.id = 'rcpt_' + Math.random().toString(36).substring(2, 9) + '_' + Date.now().toString(36);
@@ -927,11 +955,13 @@ export class ReceiptBuilder {
     this.caseFile = caseFile;
     this.steps = [];
     this.maskedCount = 0;
+    this.occurrencesCount = 0;
     this.charsSent = 0;
     this.charsKeptPrivate = 0;
     this.route = 'HYBRID_OPTIMAL';
     this.outcome = 'SUCCESS';
     this.approvedTokens = [];
+    this.approvedAllowances = [];
   }
 
   recordStep(name, brain, ms, charsIn, charsOut) {
@@ -939,8 +969,9 @@ export class ReceiptBuilder {
     return this;
   }
 
-  setMaskStats(maskedCount, charsSent, totalOriginalChars) {
+  setMaskStats(maskedCount, charsSent, totalOriginalChars, occurrencesCount) {
     this.maskedCount = maskedCount;
+    this.occurrencesCount = occurrencesCount ?? maskedCount;
     this.charsSent = charsSent;
     this.charsKeptPrivate = Math.max(0, totalOriginalChars - charsSent);
     return this;
@@ -957,7 +988,20 @@ export class ReceiptBuilder {
   }
 
   setApprovedTokens(tokens) {
-    this.approvedTokens = [...tokens];
+    this.approvedTokens = [];
+    this.approvedAllowances = [];
+    for (const t of tokens) {
+      if (typeof t === 'string') {
+        const maskedInfo = maskAllowance(t);
+        this.approvedTokens.push(maskedInfo.display);
+        this.approvedAllowances.push({ type: maskedInfo.type, masked: maskedInfo.masked });
+      } else {
+        const raw = t.text || t.masked || '';
+        const maskedInfo = maskAllowance(raw, t.type);
+        this.approvedTokens.push(maskedInfo.display);
+        this.approvedAllowances.push({ type: maskedInfo.type, masked: maskedInfo.masked });
+      }
+    }
     return this;
   }
 
@@ -985,13 +1029,40 @@ export class ReceiptBuilder {
       caseFile: this.caseFile,
       steps: [...this.steps],
       maskedCount: this.maskedCount,
+      occurrencesCount: this.occurrencesCount,
       charsSent: this.charsSent,
       charsKeptPrivate: this.charsKeptPrivate,
       onDevicePercentage,
       route: this.route,
       outcome: this.outcome,
       closingLine,
-      ...(this.approvedTokens.length > 0 ? { approvedTokens: [...this.approvedTokens] } : {})
+      ...(this.approvedTokens.length > 0 ? {
+        approvedTokens: [...this.approvedTokens],
+        approvedAllowances: [...this.approvedAllowances]
+      } : {})
+    };
+  }
+
+  static toFirestoreMetadata(receipt) {
+    return {
+      id: receipt.id,
+      ts: receipt.ts,
+      caseFile: receipt.caseFile,
+      steps: receipt.steps.map(s => ({
+        name: s.name,
+        brain: s.brain,
+        ms: s.ms,
+        charsIn: s.charsIn,
+        charsOut: s.charsOut
+      })),
+      masked: receipt.maskedCount,
+      occurrences: receipt.occurrencesCount || receipt.maskedCount,
+      charsSent: receipt.charsSent,
+      route: receipt.route,
+      outcome: receipt.outcome,
+      ...(receipt.approvedAllowances && receipt.approvedAllowances.length > 0 ? {
+        approvedAllowances: receipt.approvedAllowances.map(a => ({ type: a.type, masked: a.masked }))
+      } : {})
     };
   }
 }
@@ -1005,6 +1076,58 @@ CRITICAL INSTRUCTIONS FOR CODENAME TOKENS:
 1. The input context contains placeholder tokens (e.g. PERSON_A, DATE_1, ID_2, ORG_A, etc.).
 2. You MUST reproduce all placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words (such as "patient", "physician", "doctor", "client", "customer", "PATIENT", "PHYSICIAN").
 3. Do NOT comment on privacy, data protection, redaction, or placeholders. Simply provide the requested reasoning directly.`;
+
+export function buildOfflineRulesSummary(sanitizedText, prompt) {
+  const lines = sanitizedText.split('\n');
+  const flagged = [];
+  const normal = [];
+
+  for (const line of lines) {
+    const match = line.match(/^([A-Za-z0-9\s()&/.-]+?)\s{2,}([0-9.<>]+\s*[a-zA-Z0-9^/%]+)\s{2,}([0-9.<> -]+\s*[a-zA-Z0-9^/%]+)\s{2,}(NORMAL|HIGH|ELEVATED|BORDERLINE|LOW|CRITICAL|ABNORMAL)(.*)$/i);
+    if (match) {
+      const test = match[1].trim();
+      const value = match[2].trim();
+      const range = match[3].trim();
+      const flag = match[4].trim().toUpperCase();
+      if (flag === 'NORMAL') {
+        normal.push({ test, value, range });
+      } else {
+        flagged.push({ test, value, range, flag });
+      }
+    }
+  }
+
+  if (flagged.length > 0 || normal.length > 0) {
+    const flaggedList = flagged.map(f => `- **${f.test}**: \`${f.value}\` (Standard Interval: \`${f.range}\`) — **${f.flag} [!]**`).join('\n');
+    const normalList = normal.map(n => `- **${n.test}**: \`${n.value}\` (\`${n.range}\`)`).join('\n');
+
+    return `### 📋 Rules-Based Offline Summary (No On-Device Model)
+> ℹ️ **Simple Offline Summary Note:** The on-device Gemini Nano model is currently unavailable on this device. This summary is generated deterministically by local extraction rules based on the document's own flags (HIGH, ELEVATED, BORDERLINE) without AI inference. This is not a diagnosis.
+
+#### 🚨 Flagged Findings Requiring Attention (${flagged.length}):
+${flaggedList || '- *No abnormal values flagged.*'}
+
+#### ✓ Normal & Reassuring Markers (${normal.length}):
+${normalList || '- *No standard normal values detected.*'}
+
+#### 💬 Next Steps:
+- Review these out-of-range indicators (${flagged.map(f => f.test).join(', ')}) with your attending clinician.`;
+  }
+
+  const significantLines = lines
+    .map(l => l.trim())
+    .filter(l => l.length > 20 && !l.startsWith('===') && !l.startsWith('---') && /\b(?:recommend|impression|summary|clause|liability|notice|agreement|flag|attention)\b/i.test(l))
+    .slice(0, 5);
+
+  return `### 📋 Rules-Based Offline Summary (No On-Device Model)
+> ℹ️ **Simple Offline Summary Note:** The on-device Gemini Nano model is currently unavailable on this device. This summary is generated deterministically by local extraction rules without AI inference.
+
+#### Key Document Excerpts:
+${significantLines.map(l => `- ${l}`).join('\n') || '- Document text quarantined in on-device vault.'}
+
+#### 💬 Status:
+- Securely processed in local vault. Connect to network or enable Gemini Nano for AI synthesis.`;
+}
 
 export class BrainOrchestrator {
   constructor() {
@@ -1102,15 +1225,30 @@ export class BrainOrchestrator {
 
   async callSmallBrain(sanitizedText, prompt) {
     const startTime = Date.now();
-    const localSummary = `[ON-DEVICE VAULT ANALYSIS - OFFLINE SMALL BRAIN]
-Document processed in secure device quarantine.
-Summary of sanitized structure:
-- Codenames identified: ${(sanitizedText.match(/[A-Z]+_[A-Z0-9]+/g) || []).length} tokens.
-- Content digest: ${sanitizedText.slice(0, 180)}...
-- Recommendation: Connection is offline. High-order synthesis is paused. Core entities secured in local vault.`;
 
-    await new Promise(r => setTimeout(r, 120));
-    return { text: localSummary, ms: Date.now() - startTime, brain: 'DEVICE' };
+    // 1. If Chrome Built-in Prompt API / window.ai is available, use it!
+    if (typeof window !== 'undefined') {
+      const win = window;
+      if (win.ai && win.ai.languageModel) {
+        try {
+          const session = await win.ai.languageModel.create({
+            systemPrompt: 'You are an on-device clinical and document assistant. Reproduce codenames exactly and summarize findings safely.'
+          });
+          const result = await session.prompt(
+            `Analyze the following sanitized record:\n\n${sanitizedText}\n\nTask: ${prompt}`
+          );
+          session.destroy();
+          return { text: result, ms: Date.now() - startTime, brain: 'DEVICE', isOfflineRulesFallback: false };
+        } catch (e) {
+          console.warn('Chrome Prompt API session failed, falling back to deterministic rules summary:', e);
+        }
+      }
+    }
+
+    // 2. Deterministic rules-based summary built from the document's own flags
+    const rulesSummary = buildOfflineRulesSummary(sanitizedText, prompt);
+    await new Promise(r => setTimeout(r, 60));
+    return { text: rulesSummary, ms: Date.now() - startTime, brain: 'DEVICE', isOfflineRulesFallback: true };
   }
 
   generateSimulatedOracleAnswer(payload) {
@@ -1476,7 +1614,7 @@ export function renderReceiptHTML(receipt) {
       <div class="perforated-edge-top"></div>
       <div class="text-center pb-3 border-b border-black">
         <div class="text-base font-black tracking-widest uppercase">BORDER RECEIPT</div>
-        <div class="text-[10px] text-gray-600 font-sans tracking-tight">Veil Customs Authority #BuildHybridAI</div>
+        <div class="text-[10px] text-gray-600 font-sans tracking-tight">Veil Customs Authority</div>
         <div class="text-[10px] text-gray-500 mt-1">${dateStr} UTC</div>
         <div class="text-[9px] text-gray-400">ID: ${receipt.id}</div>
       </div>
@@ -1492,13 +1630,13 @@ export function renderReceiptHTML(receipt) {
       </div>
 
       <div class="py-2 mt-2 border-t border-black space-y-1 text-xs">
-        <div class="flex justify-between"><span class="text-gray-600">Protected in Vault:</span><span class="font-bold text-emerald-700">${receipt.maskedCount} secrets</span></div>
+        <div class="flex justify-between"><span class="text-gray-600">Protected in Vault:</span><span class="font-bold text-emerald-700">${receipt.maskedCount} secrets, ${receipt.occurrencesCount || receipt.maskedCount} occurrences</span></div>
         <div class="flex justify-between"><span class="text-gray-600">Outbound Payload:</span><span class="font-bold">${receipt.charsSent} B</span></div>
         <div class="flex justify-between"><span class="text-gray-600">Customs Route:</span><span class="font-bold">${receipt.route === 'MAP_REDUCE' ? 'Map-Reduce' : 'Hybrid'}</span></div>
         <div class="flex justify-between"><span class="text-gray-600">Gate Audit Outcome:</span><span class="font-bold ${receipt.outcome === 'SUCCESS' ? 'text-emerald-700' : 'text-[#B3261E]'}">${receipt.outcome}</span></div>
         ${receipt.approvedTokens && receipt.approvedTokens.length > 0 ? `
         <div class="flex justify-between items-start text-amber-900 bg-amber-50 p-1.5 rounded border border-amber-200 mt-1">
-          <span class="text-amber-800 font-bold">Approved Allowances:</span>
+          <span class="text-amber-800 font-bold">Approved by You:</span>
           <span class="font-mono text-right max-w-[140px] truncate" title="${receipt.approvedTokens.join(', ')}">${receipt.approvedTokens.join(', ')}</span>
         </div>
         ` : ''}
@@ -1506,7 +1644,7 @@ export function renderReceiptHTML(receipt) {
 
       <div class="mt-4 pt-3 border-t-2 border-dashed border-gray-400 text-center">
         <div class="font-serif italic text-sm text-[#14110F] font-bold">"${receipt.closingLine}"</div>
-        <div class="text-[9px] text-gray-500 mt-2 font-mono">Routed through Firebase AI Logic.</div>
+        <div class="text-[9px] text-gray-500 mt-2 font-mono">Routed through Firebase AI Logic · Built for #BuildHybridAI 2026</div>
       </div>
 
       <div class="mt-4 pt-2 text-center text-xs tracking-widest select-none opacity-70 font-mono">
@@ -1939,7 +2077,22 @@ export function renderUnsealedOutput(rawText, caseId, unsealResult) {
       if (parsed && (parsed.needsAttention || parsed.normal || parsed.questionsForDoctor || parsed.safetyNote)) {
         return htmlPrefix + renderMedicalLabCards(parsed);
       }
-    } catch {}
+    } catch {
+      try {
+        const repaired = jsonString.replace(/"([^"\\]*(?:\\.[^"\\]*)*)"/g, (_, inner) => {
+          return '"' + inner.replace(/\r?\n/g, ' ') + '"';
+        });
+        const parsed = JSON.parse(repaired);
+        if (parsed && (parsed.needsAttention || parsed.normal || parsed.questionsForDoctor || parsed.safetyNote)) {
+          return htmlPrefix + renderMedicalLabCards(parsed);
+        }
+      } catch {}
+    }
+  }
+
+  // If this is an offline rules summary or flagged as offline fallback, render directly without clinical card parsing notice
+  if (trimmed.startsWith('### 📋 Rules-Based Offline Summary') || (unsealResult && unsealResult.isOfflineRulesFallback)) {
+    return htmlPrefix + renderSafeMarkdown(rawText);
   }
 
   // If this was expected to be a medical lab response, render an honest fallback notice instead of raw JSON
@@ -2395,8 +2548,9 @@ Amount Due: $1,420.00 USD`;
 
     const auditedPayload = sealAndAuthorizePayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault, this.approvedTokens);
 
+    let isOfflineFallback = false;
     if (route.useCloudForReasoning) {
-      this.cloudResponse = 'Streaming from Cloud Oracle...';
+      this.cloudResponse = 'Starting secure cloud reasoning...';
       this.render();
 
       let streamBuffer = '';
@@ -2413,18 +2567,20 @@ Amount Due: $1,420.00 USD`;
       this.render();
 
       const localResult = await brain.callSmallBrain(auditedPayload.sanitizedText, auditedPayload.systemPrompt);
-      receiptBuilder.recordStep('Small-Brain Local Reasoning', 'DEVICE', localResult.ms, auditedPayload.sanitizedText.length, localResult.text.length);
+      isOfflineFallback = !!localResult.isOfflineRulesFallback;
+      const stepName = isOfflineFallback ? 'Offline Rules Extraction' : 'Small-Brain Local Reasoning';
+      receiptBuilder.recordStep(stepName, 'DEVICE', localResult.ms, auditedPayload.sanitizedText.length, localResult.text.length);
       this.cloudResponse = localResult.text;
     }
 
     const unsealStart = Date.now();
-    const unsealRes = unsealResponse(this.cloudResponse, this.vault, auditedPayload.sanitizedText);
+    const unsealRes = unsealResponse(this.cloudResponse, this.vault, auditedPayload.sanitizedText, isOfflineFallback);
     receiptBuilder.recordStep('On-Device Unseal & Verify', 'DEVICE', Math.max(1, Date.now() - unsealStart), this.cloudResponse.length, unsealRes.unsealedText.length);
     this.unsealResult = unsealRes;
     this.unsealedResponse = unsealRes.unsealedText;
 
-    receiptBuilder.setMaskStats(this.vault.size(), auditedPayload.charsSent, this.currentRawText.length);
-    receiptBuilder.setOutcome('SUCCESS');
+    receiptBuilder.setMaskStats(this.vault.size(), auditedPayload.charsSent, this.currentRawText.length, this.activeMaskSpans.length);
+    receiptBuilder.setOutcome(isOfflineFallback ? 'FALLBACK_RULES' : 'SUCCESS');
     this.activeReceipt = receiptBuilder.build();
     this.currentBrainMeter = this.activeReceipt.onDevicePercentage;
     this.saveReceipt(this.activeReceipt);
@@ -2443,23 +2599,63 @@ Amount Due: $1,420.00 USD`;
 
   renderOracleText() {
     const el = document.getElementById('oracle-streaming-content');
-    if (el) {
-      el.innerHTML = `
-        <div class="p-3 bg-[#121620] border border-blue-900/60 rounded space-y-2">
-          <div class="flex items-center space-x-2 text-sky-400 font-mono text-xs font-bold">
-            <div class="w-2 h-2 rounded-full bg-sky-400 animate-ping"></div>
-            <span>Cloud Oracle Reasoning in Progress...</span>
-            <span class="text-[10px] text-gray-400 font-normal">(${this.cloudResponse.length} chars streamed)</span>
+    if (!el) return;
+
+    const streamLen = this.cloudResponse.length;
+    let stageText = 'Analyzing sanitized clinical biomarkers...';
+    let stagePercent = 35;
+    if (streamLen > 250) {
+      stageText = 'Evaluating test intervals & out-of-range indicators...';
+      stagePercent = 65;
+    }
+    if (streamLen > 550) {
+      stageText = 'Formulating physician review recommendations...';
+      stagePercent = 85;
+    }
+    if (streamLen > 900) {
+      stageText = 'Finalizing clinical synthesis & verifying codename fidelity...';
+      stagePercent = 95;
+    }
+
+    el.innerHTML = `
+      <div class="p-3.5 bg-[#121620] border border-blue-900/60 rounded space-y-3 font-sans">
+        <div class="flex items-center justify-between text-sky-400 font-mono text-xs font-bold border-b border-gray-800 pb-2">
+          <div class="flex items-center space-x-2">
+            <div class="w-2.5 h-2.5 rounded-full bg-sky-400 animate-ping"></div>
+            <span>Cloud Oracle Synthesis in Progress...</span>
           </div>
-          <div class="h-1.5 w-full bg-gray-800 rounded-full overflow-hidden">
-            <div class="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full animate-pulse" style="width: 80%;"></div>
+          <span class="text-[10px] text-gray-400 font-normal">(${streamLen} B received)</span>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="flex justify-between text-[11px] font-mono">
+            <span class="text-gray-300 flex items-center space-x-1.5">
+              <span class="text-sky-400">⚡</span>
+              <span>${stageText}</span>
+            </span>
+            <span class="text-sky-400 font-bold">${stagePercent}%</span>
           </div>
-          <div class="font-mono text-xs text-gray-300 max-h-48 overflow-y-auto whitespace-pre-wrap opacity-90 border-t border-gray-800 pt-1.5 select-text">
-            ${this.cloudResponse.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+          <div class="h-2 w-full bg-gray-800 rounded-full overflow-hidden">
+            <div class="h-full bg-gradient-to-r from-blue-500 via-indigo-500 to-sky-400 rounded-full transition-all duration-300" style="width: ${stagePercent}%;"></div>
           </div>
         </div>
-      `;
-    }
+
+        <div class="grid grid-cols-3 gap-2 pt-1 font-mono text-[10px]">
+          <div class="p-1.5 bg-[#0D1117] rounded border border-gray-800 text-center">
+            <div class="text-emerald-400 font-bold">✓ ZERO PII</div>
+            <div class="text-gray-500 text-[9px]">Only Codenames Sent</div>
+          </div>
+          <div class="p-1.5 bg-[#0D1117] rounded border border-gray-800 text-center">
+            <div class="text-sky-400 font-bold">⚡ CLOUD</div>
+            <div class="text-gray-500 text-[9px]">Firebase AI Logic</div>
+          </div>
+          <div class="p-1.5 bg-[#0D1117] rounded border border-gray-800 text-center">
+            <div class="text-amber-400 font-bold">🔒 ON-DEVICE</div>
+            <div class="text-gray-500 text-[9px]">Ready to Unseal</div>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   resetDemo() {
@@ -2508,10 +2704,7 @@ Amount Due: $1,420.00 USD`;
               <span class="w-4 h-4 rounded-full bg-[#B3261E] border border-amber-300 shadow-[0_0_8px_#B3261E]"></span>
               <h1 class="text-lg font-black tracking-widest text-[#F4EFE6] uppercase font-serif">VEIL</h1>
             </div>
-            <span class="text-xs text-amber-400 font-mono hidden md:inline px-2 py-0.5 bg-gray-900 border border-gray-700 rounded">
-              #BuildHybridAI 2026
-            </span>
-            <span class="text-xs text-gray-400 font-sans italic hidden lg:inline">
+            <span class="text-xs text-gray-400 font-sans italic hidden md:inline">
               "The cloud thinks. Your device keeps the secrets."
             </span>
           </div>
@@ -2624,7 +2817,7 @@ Amount Due: $1,420.00 USD`;
                     ${this.renderDossierHTML()}
                   </div>
                 ` : `
-                  <textarea id="raw-document-input" class="flex-1 min-h-0 w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs p-2.5 border-2 border-gray-400 rounded focus:border-black outline-none leading-relaxed select-text resize-none">${this.currentRawText}</textarea>
+                  <textarea id="raw-document-input" wrap="soft" style="white-space: pre-wrap;" class="flex-1 min-h-0 w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs p-2.5 border-2 border-gray-400 rounded focus:border-black outline-none leading-relaxed select-text resize-none">${this.escapeHtml(this.currentRawText)}</textarea>
                 `}
               </div>
 
@@ -2639,13 +2832,10 @@ Amount Due: $1,420.00 USD`;
               <!-- COLLAPSIBLE CHIPS PANEL (COMPACT BY DEFAULT) -->
               <div class="p-2 bg-[#EAE4D9] rounded border border-gray-400 font-mono text-xs shrink-0">
                 <div class="flex items-center justify-between">
-                  <div class="flex items-center space-x-1.5 truncate">
+                  <div class="flex items-center space-x-1.5 shrink-0">
                     <span class="font-bold uppercase text-[10px] text-gray-800 shrink-0">Vault Redactions:</span>
-                    <span class="text-[10px] text-amber-900 font-bold bg-[#FAF8F5] px-1.5 py-0.2 rounded border border-gray-300 shrink-0">
-                      ${this.vault.size()} Secrets Shielded
-                    </span>
-                    <span class="text-[9px] text-gray-600 truncate max-w-[140px]">
-                      (${this.activeMaskSpans.slice(0, 3).map(s => s.text).join(', ')}${this.activeMaskSpans.length > 3 ? '...' : ''})
+                    <span id="vault-summary-counter" class="text-[10px] text-amber-900 font-bold bg-[#FAF8F5] px-1.5 py-0.2 rounded border border-gray-300 shrink-0">
+                      ${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences
                     </span>
                   </div>
                   <div class="flex items-center space-x-1.5 shrink-0">
@@ -2718,7 +2908,7 @@ Amount Due: $1,420.00 USD`;
 
             <div class="pt-2 border-t border-gray-400 mt-2 flex items-center justify-between text-xs font-mono text-gray-700 shrink-0">
               <span>Desk Lamp: <b class="text-amber-800">${isOffline ? 'ACTIVE (Quarantined)' : 'NORMAL'}</b></span>
-              <span>Local Vault: <b class="text-amber-900 font-bold">${this.vault.size()} Secrets Protected</b></span>
+              <span>Local Vault: <b id="vault-bottom-counter" class="text-amber-900 font-bold">${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences</b></span>
             </div>
           </section>
 
@@ -2757,14 +2947,20 @@ Amount Due: $1,420.00 USD`;
                 </div>
 
                 <div class="text-[10px] font-mono ${gatePassed ? 'text-emerald-400' : 'text-amber-300'} font-bold leading-tight">
-                  ${gatePassed ? '✓ All detected secrets masked. 0 items need review.' : `⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.`}
+                  ${gatePassed ? (this.approvedTokens.size > 0 ? `✓ All detected secrets masked. ${this.approvedTokens.size} approved by you.` : '✓ All detected secrets masked. 0 items need review.') : `⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.`}
                 </div>
 
-                <div class="text-[10px] text-gray-400 flex justify-between">
+                <div class="text-[10px] text-gray-400 flex justify-between items-center">
                   <span>Outbound Egress:</span><b class="text-gray-200">${this.maskedText.length} B</b>
                 </div>
-                <div class="text-[10px] text-gray-400 flex justify-between">
-                  <span>Protected Vault:</span><b class="text-amber-400">${this.vault.size()} Secrets</b>
+                <div class="text-[10px] text-gray-400 pt-0.5">
+                  <div class="flex justify-between items-center">
+                    <span>Protected Vault:</span>
+                    <b class="text-amber-400 font-bold">${this.vault.size()} secrets</b>
+                  </div>
+                  <div id="gate-vault-counter" class="text-[9px] text-amber-300/80 text-right font-mono">
+                    ${this.activeMaskSpans.length} occurrences
+                  </div>
                 </div>
 
                 <!-- INDEPENDENT AUDIT REVIEW ITEMS WITH CONTEXT HIGHLIGHTS -->
@@ -2841,9 +3037,11 @@ Amount Due: $1,420.00 USD`;
               <div class="flex flex-col h-[32%] min-h-[90px] shrink-0">
                 <div class="flex justify-between items-center text-[10px] font-mono text-gray-400 mb-1 shrink-0">
                   <span>WHAT LEAVES THE DEVICE (Sanitized Document Only):</span>
-                  ${gatePassed ? `
-                    <span class="text-emerald-400 font-bold text-[10px]">✓ All detected secrets masked. 0 items need review.</span>
+                  ${gatePassed ? (this.approvedTokens.size > 0 ? `
+                    <span class="text-emerald-400 font-bold text-[10px]">✓ All detected secrets masked. ${this.approvedTokens.size} approved by you.</span>
                   ` : `
+                    <span class="text-emerald-400 font-bold text-[10px]">✓ All detected secrets masked. 0 items need review.</span>
+                  `) : `
                     <span class="text-amber-400 font-bold text-[10px]">⚠️ All detected secrets masked. ${unreviewedCount} item(s) need review.</span>
                   `}
                 </div>
@@ -2914,7 +3112,7 @@ Amount Due: $1,420.00 USD`;
                         </div>
                       ` : `
                         <div class="text-[10px] text-gray-400 flex items-center justify-between">
-                          <span>Mapping active: <b>${this.vault.size()} vault secrets</b> ➔ codenames</span>
+                          <span>Mapping active: <b>${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences</b> ➔ codenames</span>
                           <span class="text-amber-400/90 text-[9px]">Click Expand Diff to inspect</span>
                         </div>
                       `}
@@ -2934,6 +3132,21 @@ Amount Due: $1,420.00 USD`;
             </div>
           </section>
         </main>
+
+        <footer class="bg-[#121620] border-t border-gray-800 px-6 py-1.5 flex items-center justify-between text-[11px] font-mono text-gray-400 shrink-0">
+          <div class="flex items-center space-x-3">
+            <span class="text-amber-400 font-bold">VEIL HYBRID AI ENGINE</span>
+            <span class="text-gray-600">|</span>
+            <span>Zero Raw PII Leaves Device</span>
+          </div>
+          <div class="flex items-center space-x-3">
+            <span class="text-gray-500">Local Vault & Border Authority</span>
+            <span class="text-gray-600">|</span>
+            <span class="text-amber-400/90 font-bold bg-gray-900 border border-gray-800 px-2 py-0.5 rounded">
+              Built for #BuildHybridAI 2026
+            </span>
+          </div>
+        </footer>
 
         ${this.activeReceipt ? `
           <div id="receipt-modal" class="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-40 backdrop-blur-sm">
@@ -3096,8 +3309,21 @@ Amount Due: $1,420.00 USD`;
 
     const textarea = document.getElementById('raw-document-input');
     if (textarea) {
+      let rawDebounceTimer = null;
       textarea.addEventListener('input', () => {
         this.currentRawText = textarea.value;
+        if (rawDebounceTimer) clearTimeout(rawDebounceTimer);
+        rawDebounceTimer = setTimeout(() => {
+          this.recomputeMask();
+          const vc = document.getElementById('vault-summary-counter');
+          if (vc) vc.textContent = `${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences`;
+          const vbc = document.getElementById('vault-bottom-counter');
+          if (vbc) vbc.textContent = `${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences`;
+          const gc = document.getElementById('gate-vault-counter');
+          if (gc) gc.textContent = `${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences`;
+        }, 300);
+      });
+      textarea.addEventListener('blur', () => {
         this.runOnDeviceScan();
       });
     }
