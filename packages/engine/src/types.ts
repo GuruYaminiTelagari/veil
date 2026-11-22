@@ -87,12 +87,27 @@ export interface LeakAuditResult {
   details: string[];
 }
 
+export type OnDeviceModelStatus = 'available' | 'downloadable' | 'downloading' | 'unavailable' | 'unsupported-browser';
+
+export interface BrainStatus {
+  onDeviceAvailable: boolean;
+  onDeviceStatus: OnDeviceModelStatus;
+  modelReadyStatus: 'readily' | 'after-download' | 'no' | string;
+  downloadProgress?: number;
+  chromeVersion: string;
+  backendConfigured: boolean;
+  appCheckActive: boolean;
+}
+
 export interface StepRecord {
   name: string;
   brain: BrainSource;
   ms: number;
   charsIn: number;
   charsOut: number;
+  engine?: string;
+  inferenceMode?: string;
+  actualEngine?: string;
 }
 
 export interface BorderReceipt {
@@ -115,7 +130,15 @@ export interface BorderReceipt {
 export interface FirestoreReceiptMetadata {
   ts: number;
   caseFile: string;
-  steps: Array<{ name: string; brain: BrainSource; ms: number; charsIn: number; charsOut: number }>;
+  steps: Array<{
+    name: string;
+    brain: BrainSource;
+    ms: number;
+    charsIn: number;
+    charsOut: number;
+    engine?: string;
+    inferenceMode?: string;
+  }>;
   masked: number;
   occurrences?: number;
   charsSent: number;

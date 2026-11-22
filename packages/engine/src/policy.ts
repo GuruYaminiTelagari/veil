@@ -23,6 +23,7 @@ export interface RouteDecision {
   scanMode: 'ONLY_ON_DEVICE';
   auditMode: 'ONLY_ON_DEVICE';
   unsealMode: 'ONLY_ON_DEVICE';
+  reasoningMode: 'ONLY_ON_DEVICE' | 'PREFER_IN_CLOUD' | 'ONLY_IN_CLOUD';
 }
 
 /**
@@ -44,12 +45,26 @@ export function decideExecutionRoute(
   if (forcedMode === 'FORCE_DEVICE') {
     return {
       route: 'SMALL_BRAIN_LOCAL',
-      reason: 'Judge Mode: Forced local on-device execution.',
+      reason: 'Judge Mode: Forced local on-device execution (ONLY_ON_DEVICE).',
       useCloudForReasoning: false,
       needsMapReduce: false,
       scanMode,
       auditMode,
-      unsealMode
+      unsealMode,
+      reasoningMode: 'ONLY_ON_DEVICE'
+    };
+  }
+
+  if (forcedMode === 'FORCE_CLOUD') {
+    return {
+      route: 'HYBRID_OPTIMAL',
+      reason: 'Judge Mode: Forced cloud execution (ONLY_IN_CLOUD for reasoning).',
+      useCloudForReasoning: true,
+      needsMapReduce: false,
+      scanMode,
+      auditMode,
+      unsealMode,
+      reasoningMode: 'ONLY_IN_CLOUD'
     };
   }
 
@@ -63,7 +78,8 @@ export function decideExecutionRoute(
         needsMapReduce: false,
         scanMode,
         auditMode,
-        unsealMode
+        unsealMode,
+        reasoningMode: 'ONLY_ON_DEVICE'
       };
     }
     return {
@@ -73,7 +89,8 @@ export function decideExecutionRoute(
       needsMapReduce: false,
       scanMode,
       auditMode,
-      unsealMode
+      unsealMode,
+      reasoningMode: 'ONLY_ON_DEVICE'
     };
   }
 
@@ -86,7 +103,8 @@ export function decideExecutionRoute(
       needsMapReduce: false,
       scanMode,
       auditMode,
-      unsealMode
+      unsealMode,
+      reasoningMode: 'ONLY_ON_DEVICE'
     };
   }
 
@@ -99,7 +117,8 @@ export function decideExecutionRoute(
       needsMapReduce: true,
       scanMode,
       auditMode,
-      unsealMode
+      unsealMode,
+      reasoningMode: 'PREFER_IN_CLOUD'
     };
   }
 
@@ -111,6 +130,7 @@ export function decideExecutionRoute(
     needsMapReduce: false,
     scanMode,
     auditMode,
-    unsealMode
+    unsealMode,
+    reasoningMode: 'PREFER_IN_CLOUD'
   };
 }

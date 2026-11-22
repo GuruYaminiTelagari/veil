@@ -53,8 +53,24 @@ export class ReceiptBuilder {
     this.caseFile = caseFile;
   }
 
-  public recordStep(name: string, brain: 'DEVICE' | 'CLOUD', ms: number, charsIn: number, charsOut: number): this {
-    this.steps.push({ name, brain, ms, charsIn, charsOut });
+  public recordStep(
+    name: string,
+    brain: 'DEVICE' | 'CLOUD',
+    ms: number,
+    charsIn: number,
+    charsOut: number,
+    engine?: string,
+    inferenceMode?: string
+  ): this {
+    this.steps.push({
+      name,
+      brain,
+      ms,
+      charsIn,
+      charsOut,
+      ...(engine ? { engine } : {}),
+      ...(inferenceMode ? { inferenceMode } : {})
+    });
     return this;
   }
 
@@ -146,7 +162,9 @@ export class ReceiptBuilder {
         brain: s.brain,
         ms: s.ms,
         charsIn: s.charsIn,
-        charsOut: s.charsOut
+        charsOut: s.charsOut,
+        ...(s.engine ? { engine: s.engine } : {}),
+        ...(s.inferenceMode ? { inferenceMode: s.inferenceMode } : {})
       })),
       masked: receipt.maskedCount,
       occurrences: receipt.occurrencesCount || receipt.maskedCount,

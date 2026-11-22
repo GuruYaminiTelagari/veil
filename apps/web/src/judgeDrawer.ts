@@ -6,6 +6,19 @@ export function renderJudgeDrawer(
   isSimulatedOffline: boolean,
   cloudKillSwitch: boolean
 ): string {
+  let onDeviceStatusHtml = '';
+  if (status.onDeviceStatus === 'available') {
+    onDeviceStatusHtml = '<span class="font-bold text-emerald-400">ONLY_ON_DEVICE (Gemini Nano)</span>';
+  } else if (status.onDeviceStatus === 'downloading') {
+    onDeviceStatusHtml = `<span class="font-bold text-sky-400 animate-pulse">Model downloading ${status.downloadProgress || 0}%</span>`;
+  } else if (status.onDeviceStatus === 'downloadable') {
+    onDeviceStatusHtml = '<span class="font-bold text-amber-400">Downloadable (Click Download below)</span>';
+  } else if (status.onDeviceStatus === 'unsupported-browser') {
+    onDeviceStatusHtml = '<span class="font-bold text-rose-400">Unsupported Browser (Rules Only)</span>';
+  } else {
+    onDeviceStatusHtml = '<span class="font-bold text-amber-300">Rules scan (Nano unavailable)</span>';
+  }
+
   return `
     <div id="judge-drawer-content" class="p-5 bg-[#181E29] text-[#EAE4D9] font-mono text-xs space-y-4">
       <div class="flex items-center justify-between pb-2.5 border-b border-gray-700">
@@ -23,10 +36,8 @@ export function renderJudgeDrawer(
           <span class="font-bold text-white">${status.chromeVersion}</span>
         </div>
         <div>
-          <span class="text-gray-400 block text-[9px]">ON-DEVICE NANO MODEL:</span>
-          <span class="font-bold ${status.onDeviceAvailable ? 'text-emerald-400' : 'text-amber-400'}">
-            ${status.onDeviceAvailable ? 'ACTIVE (Gemini Nano 4)' : 'RULES FALLBACK (Rules scan on-device)'}
-          </span>
+          <span class="text-gray-400 block text-[9px]">ON-DEVICE STATUS:</span>
+          ${onDeviceStatusHtml}
         </div>
         <div>
           <span class="text-gray-400 block text-[9px]">FIREBASE AI LOGIC:</span>
@@ -36,6 +47,27 @@ export function renderJudgeDrawer(
           <span class="text-gray-400 block text-[9px]">APP CHECK STATUS:</span>
           <span class="font-bold text-emerald-400">DEBUG TOKEN ACTIVE</span>
         </div>
+      </div>
+
+      <!-- Model Download Action (Prompt API Activation) -->
+      <div class="bg-[#111620] p-3 rounded border border-gray-800 flex items-center justify-between">
+        <div>
+          <div class="text-[10px] font-bold text-gray-300 uppercase">Chrome Built-in Prompt API Model</div>
+          <div id="nano-download-status" class="text-[10px] text-gray-400 mt-0.5">
+            ${
+              status.onDeviceStatus === 'available'
+                ? '✓ Gemini Nano loaded and ready for ONLY_ON_DEVICE inference'
+                : (status.onDeviceStatus === 'downloading'
+                    ? `Downloading model: ${status.downloadProgress || 0}%`
+                    : (status.onDeviceStatus === 'downloadable'
+                        ? 'Model is ready for on-device download'
+                        : 'Rules scan active (Nano unavailable). Click to trigger download.'))
+            }
+          </div>
+        </div>
+        <button id="btn-download-nano" class="px-3 py-1.5 rounded text-[11px] font-bold bg-emerald-700 hover:bg-emerald-600 active:bg-emerald-800 text-white transition cursor-pointer flex items-center space-x-1 shadow">
+          <span>⬇️ Download on-device model</span>
+        </button>
       </div>
 
       <!-- Live Controls for Judges -->

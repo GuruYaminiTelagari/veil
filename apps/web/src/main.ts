@@ -66,6 +66,7 @@ class VeilApp {
   private pouchQueue: PouchItem[] = [];
   private showLedgerModal = false;
   private showPouchModal = false;
+  private lastScanResult: any = null;
 
   // Judge / Config State
   private forcedMode: 'NORMAL' | 'FORCE_DEVICE' | 'FORCE_CLOUD' = 'NORMAL';
@@ -75,7 +76,9 @@ class VeilApp {
   private soundEnabled = false;
   private brainStatus: BrainStatus = {
     onDeviceAvailable: false,
+    onDeviceStatus: 'unavailable',
     modelReadyStatus: 'no',
+    downloadProgress: 0,
     chromeVersion: '128',
     backendConfigured: true,
     appCheckActive: true
@@ -119,6 +122,7 @@ class VeilApp {
     this.render();
 
     const result = await brain.scanEntitiesOnDevice(this.currentRawText);
+    this.lastScanResult = result;
     this.spans = deduplicateAndMergeSpans(result.spans, this.currentRawText);
     this.unmaskedSpans = [];
 
@@ -418,14 +422,53 @@ Notice: Insurance claim pending authorization with BCBS.`;
     receiptBuilder.setRoute(route.route);
     receiptBuilder.setApprovedTokens(Array.from(this.approvedTokens));
 
-    // 1. Record Scan step (honest label: "On-device model scan" only if Prompt API available, else "Rules scan")
-    const scanLabel = this.brainStatus?.onDeviceAvailable ? 'On-device model scan' : 'Rules scan';
-    receiptBuilder.recordStep(scanLabel, 'DEVICE', Math.max(1, Math.round(this.currentRawText.length / 32)), this.currentRawText.length, this.maskedText.length);
+    // 1. Record Scan step (honest label: "On-device model scan (Nano)" only if model actually ran, else "Rules scan")
+    const usedModel = this.lastScanResult?.usedModel ?? false;
+    const scanEngine = usedModel ? 'On-device model scan (Nano)' : 'Rules scan';
+    const scanStepName = scanEngine;
+    const scanMs = this.lastScanResult?.ms || Math.max(1, Math.round(this.currentRawText.length / 32));
+    receiptBuilder.recordStep(
+      scanStepName,
+      'DEVICE',
+      scanMs,
+      this.currentRawText.length,
+      this.maskedText.length,
+      scanEngine,
+      'ONLY_ON_DEVICE'
+    );
 
-    // 2. Customs Gate Independent Leak Audit
+    // 2. Customs Gate Independent Leak Audit + On-Device Model Second Opinion
     const auditStart = Date.now();
+    let gateEngine = 'Customs Gate Audit (Rules)';
+    if (this.brainStatus?.onDeviceStatus === 'available') {
+      const nanoFindings = await brain.auditPayloadWithOnDeviceModel(this.maskedText, this.approvedTokens);
+      if (nanoFindings.length > 0) {
+        gateEngine = 'Customs Gate + Nano Audit';
+        for (const item of nanoFindings) {
+          if (!this.approvedTokens.has(item.token) && !this.currentAudit?.leaksFound.includes(item.token)) {
+            if (!this.currentAudit?.itemsNeedingReview.some(r => r.token === item.token)) {
+              this.currentAudit?.itemsNeedingReview.push(item);
+              if (this.currentAudit) {
+                this.currentAudit.unreviewedCount++;
+                this.currentAudit.passed = false;
+              }
+            }
+          }
+        }
+      } else {
+        gateEngine = 'Customs Gate + Nano Audit (0 findings)';
+      }
+    }
     const audit = auditOutboundPayload(this.maskedText, currentCase.cloudTaskPrompt, this.vault, this.approvedTokens);
-    receiptBuilder.recordStep('Customs Gate Audit', 'DEVICE', Math.max(1, Date.now() - auditStart), this.maskedText.length, this.maskedText.length);
+    receiptBuilder.recordStep(
+      'Customs Gate Audit',
+      'DEVICE',
+      Math.max(1, Date.now() - auditStart),
+      this.maskedText.length,
+      this.maskedText.length,
+      gateEngine,
+      'ONLY_ON_DEVICE'
+    );
 
     if (!audit.passed) {
       receiptBuilder.setOutcome('BLOCKED_LEAK');
@@ -445,7 +488,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
         maskedText: this.maskedText,
         prompt: currentCase.cloudTaskPrompt
       });
-      receiptBuilder.recordStep('Offline Pouch Enqueued', 'DEVICE', 8, this.maskedText.length, 0);
+      receiptBuilder.recordStep('Offline Pouch Enqueued', 'DEVICE', 8, this.maskedText.length, 0, 'Local Pouch Queue', 'ONLY_ON_DEVICE');
       receiptBuilder.setOutcome('OFFLINE_POUCH');
       this.activeReceipt = receiptBuilder.build();
       this.saveReceipt(this.activeReceipt);
@@ -462,14 +505,27 @@ Notice: Insurance claim pending authorization with BCBS.`;
       this.cloudResponse = 'Starting secure cloud reasoning...';
       this.render();
 
+      const cloudInferenceMode = this.forcedMode === 'FORCE_CLOUD' ? 'ONLY_IN_CLOUD' : 'PREFER_IN_CLOUD';
       let streamBuffer = '';
-      const cloudResult = await brain.callOracle(auditedPayload, chunk => {
-        streamBuffer += chunk;
-        this.cloudResponse = streamBuffer;
-        this.renderOracleText();
-      });
+      const cloudResult = await brain.callOracle(
+        auditedPayload,
+        chunk => {
+          streamBuffer += chunk;
+          this.cloudResponse = streamBuffer;
+          this.renderOracleText();
+        },
+        cloudInferenceMode
+      );
 
-      receiptBuilder.recordStep('Cloud Reasoning (Sanitized)', 'CLOUD', cloudResult.ms, auditedPayload.charsSent, cloudResult.text.length);
+      receiptBuilder.recordStep(
+        'Cloud Reasoning (Sanitized)',
+        'CLOUD',
+        cloudResult.ms,
+        auditedPayload.charsSent,
+        cloudResult.text.length,
+        cloudResult.engine,
+        cloudResult.inferenceMode
+      );
       this.cloudResponse = cloudResult.text;
     } else {
       this.cloudResponse = 'Processing locally in small-brain vault...';
@@ -478,14 +534,31 @@ Notice: Insurance claim pending authorization with BCBS.`;
       const localResult = await brain.callSmallBrain(auditedPayload.sanitizedText, auditedPayload.systemPrompt);
       isOfflineFallback = !!localResult.isOfflineRulesFallback;
       const stepName = isOfflineFallback ? 'Offline Rules Extraction' : 'Small-Brain Local Reasoning';
-      receiptBuilder.recordStep(stepName, 'DEVICE', localResult.ms, auditedPayload.sanitizedText.length, localResult.text.length);
+      receiptBuilder.recordStep(
+        stepName,
+        'DEVICE',
+        localResult.ms,
+        auditedPayload.sanitizedText.length,
+        localResult.text.length,
+        localResult.engine,
+        'ONLY_ON_DEVICE'
+      );
       this.cloudResponse = localResult.text;
     }
 
     // 6. On-Device Unseal & Verification
     const unsealStart = Date.now();
     const unsealRes = unsealResponse(this.cloudResponse, this.vault, auditedPayload.sanitizedText, isOfflineFallback);
-    receiptBuilder.recordStep('On-Device Unseal & Verify', 'DEVICE', Date.now() - unsealStart, this.cloudResponse.length, unsealRes.unsealedText.length);
+    const verifyCheck = await brain.verifyUnsealWithOnDeviceModel(this.cloudResponse, unsealRes.unsealedText);
+    receiptBuilder.recordStep(
+      'On-Device Unseal & Verify',
+      'DEVICE',
+      Math.max(1, Date.now() - unsealStart),
+      this.cloudResponse.length,
+      unsealRes.unsealedText.length,
+      verifyCheck.engine,
+      'ONLY_ON_DEVICE'
+    );
 
     this.unsealResult = unsealRes;
     this.unsealedResponse = unsealRes.unsealedText;
@@ -680,8 +753,20 @@ Notice: Insurance claim pending authorization with BCBS.`;
                   }">
                     Risk: ${this.sensitivityLevel}
                   </span>
-                  <span class="text-[10px] font-mono font-bold bg-[#14110F] text-[#F4EFE6] px-2 py-0.5 rounded">
-                    ${this.brainStatus?.onDeviceAvailable ? 'ONLY_ON_DEVICE (Gemini Nano)' : 'ONLY_ON_DEVICE (Rules Scan)'}
+                  <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
+                    this.brainStatus?.onDeviceStatus === 'available'
+                      ? 'bg-emerald-950 text-emerald-300 border-emerald-700/60'
+                      : (this.brainStatus?.onDeviceStatus === 'downloading'
+                          ? 'bg-sky-950 text-sky-300 border-sky-700/60 animate-pulse'
+                          : 'bg-[#14110F] text-[#F4EFE6] border-gray-700')
+                  }">
+                    ${
+                      this.brainStatus?.onDeviceStatus === 'available'
+                        ? 'ONLY_ON_DEVICE (Gemini Nano)'
+                        : (this.brainStatus?.onDeviceStatus === 'downloading'
+                            ? `Model downloading ${this.brainStatus?.downloadProgress || 0}%`
+                            : 'Rules scan (Nano unavailable)')
+                    }
                   </span>
                 </div>
               </div>
@@ -1317,6 +1402,37 @@ Notice: Insurance claim pending authorization with BCBS.`;
     document.getElementById('btn-close-judge-drawer')?.addEventListener('click', () => {
       drawer?.classList.add('translate-y-full');
     });
+
+    const btnDownloadNano = document.getElementById('btn-download-nano');
+    if (btnDownloadNano) {
+      btnDownloadNano.addEventListener('click', async () => {
+        const statusEl = document.getElementById('nano-download-status');
+        const btnSpan = btnDownloadNano.querySelector('span');
+        btnDownloadNano.setAttribute('disabled', 'true');
+        btnDownloadNano.classList.add('opacity-60', 'cursor-not-allowed');
+        if (btnSpan) btnSpan.textContent = '⏳ Starting download...';
+
+        try {
+          await brain.downloadOnDeviceModel(pct => {
+            if (statusEl) statusEl.textContent = `Downloading Gemini Nano model: ${pct}%`;
+            if (btnSpan) btnSpan.textContent = `Downloading ${pct}%`;
+            this.brainStatus.downloadProgress = pct;
+            this.brainStatus.onDeviceStatus = 'downloading';
+            this.render();
+          });
+          if (statusEl) statusEl.textContent = '✓ Gemini Nano model downloaded and verified!';
+          if (btnSpan) btnSpan.textContent = '✓ Download Complete';
+          this.brainStatus = await brain.checkDiagnostics();
+          this.render();
+        } catch (err: any) {
+          console.error('Download trigger error:', err);
+          if (statusEl) statusEl.textContent = `Download notice: ${err?.message || 'Requires Chrome flags activation'}`;
+          if (btnSpan) btnSpan.textContent = 'Retry Download';
+          btnDownloadNano.removeAttribute('disabled');
+          btnDownloadNano.classList.remove('opacity-60', 'cursor-not-allowed');
+        }
+      });
+    }
 
     document.getElementById('btn-force-normal')?.addEventListener('click', () => {
       this.forcedMode = 'NORMAL';

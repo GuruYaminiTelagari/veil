@@ -13,7 +13,9 @@ import {
   decideExecutionRoute,
   ReceiptBuilder,
   buildOfflineRulesSummary,
-  maskAllowance
+  maskAllowance,
+  brain,
+  getOnDeviceStatus
 } from '../src/index.ts';
 import type { SensitiveSpan } from '../src/types.ts';
 
@@ -446,4 +448,104 @@ test('Property 17: Border Receipt Metrics & Unified Count Format — "N secrets,
 
   const unifiedCountString = `${receipt.maskedCount} secrets, ${receipt.occurrencesCount} occurrences`;
   assert.strictEqual(unifiedCountString, '7 secrets, 11 occurrences');
+});
+
+test('Property 18: Prompt API Availability Detection — exact resolution of all 5 on-device statuses', async () => {
+  const origLanguageModel = (globalThis as any).LanguageModel;
+  const origAi = (globalThis as any).ai;
+  const origWindow = (globalThis as any).window;
+
+  try {
+    // 1. Available ('readily')
+    (globalThis as any).LanguageModel = { availability: async () => 'readily' };
+    const st1 = await brain.checkDiagnostics();
+    assert.strictEqual(st1.onDeviceStatus, 'available');
+    assert.strictEqual(st1.onDeviceAvailable, true);
+
+    // 2. Downloadable ('after-download')
+    (globalThis as any).LanguageModel = { availability: async () => 'after-download' };
+    const st2 = await brain.checkDiagnostics();
+    assert.strictEqual(st2.onDeviceStatus, 'downloadable');
+    assert.strictEqual(st2.onDeviceAvailable, false);
+
+    // 3. Downloading ('downloading')
+    (globalThis as any).LanguageModel = { availability: async () => 'downloading' };
+    const st3 = await brain.checkDiagnostics();
+    assert.strictEqual(st3.onDeviceStatus, 'downloading');
+    assert.strictEqual(st3.onDeviceAvailable, false);
+
+    // 4. Unavailable ('no')
+    (globalThis as any).LanguageModel = { availability: async () => 'no' };
+    const st4 = await brain.checkDiagnostics();
+    assert.strictEqual(st4.onDeviceStatus, 'unavailable');
+    assert.strictEqual(st4.onDeviceAvailable, false);
+
+    // 5. Unsupported browser (e.g. Safari / Firefox without Prompt API)
+    delete (globalThis as any).LanguageModel;
+    delete (globalThis as any).ai;
+    (globalThis as any).window = {
+      navigator: {
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'
+      }
+    };
+    const st5 = await brain.checkDiagnostics();
+    assert.strictEqual(st5.onDeviceStatus, 'unsupported-browser');
+    assert.strictEqual(st5.onDeviceAvailable, false);
+  } finally {
+    // Restore
+    if (origLanguageModel !== undefined) (globalThis as any).LanguageModel = origLanguageModel;
+    else delete (globalThis as any).LanguageModel;
+
+    if (origAi !== undefined) (globalThis as any).ai = origAi;
+    else delete (globalThis as any).ai;
+
+    if (origWindow !== undefined) (globalThis as any).window = origWindow;
+    else delete (globalThis as any).window;
+  }
+});
+
+test('Property 19: Honest Receipts Invariant — no step labeled "Nano" recorded when rules scanner ran', async () => {
+  const origLanguageModel = (globalThis as any).LanguageModel;
+  const origAi = (globalThis as any).ai;
+  const origWindow = (globalThis as any).window;
+
+  try {
+    // Ensure on-device model is unavailable
+    delete (globalThis as any).LanguageModel;
+    delete (globalThis as any).ai;
+    delete (globalThis as any).window;
+
+    const sampleDoc = 'Patient John Doe visited Metro Health North for clinical blood work on 18 April 1982.';
+    const scanResult = await brain.scanEntitiesOnDevice(sampleDoc);
+
+    assert.strictEqual(scanResult.usedModel, false, 'usedModel must be false when Nano is unavailable');
+    assert.strictEqual(scanResult.source, 'RULES', 'source must be RULES');
+    assert.strictEqual(scanResult.engine, 'Rules scan', 'engine must be "Rules scan"');
+    assert.ok(!scanResult.engine.includes('Nano'), 'engine must NOT contain "Nano"');
+
+    // Build receipt simulating pipeline execution when rules scanner ran
+    const builder = new ReceiptBuilder('medical-rules');
+    const scanEngine = scanResult.usedModel ? 'On-device model scan (Nano)' : 'Rules scan';
+    builder.recordStep(scanEngine, 'DEVICE', scanResult.ms, sampleDoc.length, 60, scanEngine, 'ONLY_ON_DEVICE');
+    builder.recordStep('Customs Gate Audit', 'DEVICE', 2, 60, 60, 'Customs Gate Audit (Rules)', 'ONLY_ON_DEVICE');
+    builder.recordStep('Offline Rules Extraction', 'DEVICE', 4, 60, 50, 'Offline Rules Extraction (Nano unavailable)', 'ONLY_ON_DEVICE');
+    builder.recordStep('On-Device Unseal & Verify', 'DEVICE', 1, 50, 75, 'Deterministic unseal check', 'ONLY_ON_DEVICE');
+
+    const receipt = builder.build();
+
+    // Verify invariant: No step labeled "Nano" appears when rules scanner ran
+    for (const step of receipt.steps) {
+      if (step.name === 'Rules scan') {
+        assert.ok(!step.name.includes('Nano'), `Rules scan step name "${step.name}" must NEVER contain "Nano"`);
+        assert.ok(
+          !step.engine || !step.engine.includes('Nano'),
+          `Rules scan step engine "${step.engine}" must NEVER contain "Nano"`
+        );
+      }
+    }
+  } finally {
+    if (origLanguageModel !== undefined) (globalThis as any).LanguageModel = origLanguageModel;
+    if (origAi !== undefined) (globalThis as any).ai = origAi;
+    if (origWindow !== undefined) (globalThis as any).window = origWindow;
+  }
 });

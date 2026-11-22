@@ -9,15 +9,22 @@ export function renderReceiptHTML(receipt: BorderReceipt): string {
   const stepsRows = receipt.steps
     .map(
       s => `
-    <div class="flex justify-between items-center py-1 border-b border-dashed border-gray-300 text-xs font-mono">
-      <div class="flex items-center space-x-2">
-        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${
+    <div class="flex justify-between items-center py-1.5 border-b border-dashed border-gray-300 text-xs font-mono">
+      <div class="flex items-center space-x-2 min-w-0">
+        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
           s.brain === 'DEVICE' ? 'bg-amber-100 text-amber-900' : 'bg-blue-100 text-blue-900'
         }">${s.brain}</span>
-        <span class="truncate max-w-[130px]">${s.name}</span>
+        <div class="flex flex-col min-w-0">
+          <span class="font-bold text-[11px] truncate max-w-[210px] text-gray-900" title="${s.name}">${s.name}</span>
+          ${
+            s.engine && s.engine !== s.name
+              ? `<span class="text-[9px] text-gray-500 truncate max-w-[210px]">${s.engine}${s.inferenceMode ? ` · ${s.inferenceMode}` : ''}</span>`
+              : (s.inferenceMode ? `<span class="text-[9px] text-gray-500 truncate max-w-[210px]">${s.inferenceMode}</span>` : '')
+          }
+        </div>
       </div>
-      <div class="text-right font-mono">
-        <span>${s.ms < 1 ? '<1ms' : `${s.ms}ms`}</span>
+      <div class="text-right font-mono shrink-0 pl-2">
+        <span class="font-bold text-gray-800">${s.ms < 1 ? '<1ms' : `${s.ms}ms`}</span>
       </div>
     </div>
   `
