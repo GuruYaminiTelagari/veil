@@ -1,61 +1,75 @@
 # Privacy Architecture & Security Guarantees — Veil
 
-**Motto:** *The cloud thinks. Your device keeps the secrets.*
+**Core Motto:** *The cloud thinks. Your device keeps the secrets.*
 
 ---
 
-## 1. Threat Model & Data Boundary
+## 1. What Stays on the Device (Never Leaves Client Memory)
 
-Veil is designed for high-sensitivity domains where individuals and employees are currently barred from using cloud AI:
-1. **Medical and Laboratory Records:** Blood panels, diagnostic scans, physician notes containing HIPAA identifiers.
-2. **Legal and Commercial Agreements:** NDAs, IP assignments, acquisition term sheets, executive contracts.
-3. **Financial and Regulatory Notices:** Overdue bank letters, tax audit demands, wire details, SSN/EIN numbers.
-4. **Confidential Communications:** Internal executive emails, restructuring drafts, investor correspondences.
-
-### The Boundary Invariant:
-- **Raw User Input:** Processed strictly in device memory using `InferenceMode.ONLY_ON_DEVICE`.
-- **The Local Vault:** Contains the real names, phone numbers, account balances, and identifiers. Stored exclusively in volatile client RAM or client-side WebCrypto encrypted IndexedDB. **Never sent over the network, never logged, never written to Firestore.**
-- **The Customs Gate:** Performs an independent secondary scan over the outbound sanitized text. Blocks release if any secret string or high-risk pattern appears in the payload.
-- **The Cloud Egress:** Receives only blind structural tokens (`PERSON_A`, `AMOUNT_1`).
-- **On-Device Unseal:** Returns the cloud reasoning to the client, replaces codenames with real values locally, and checks for hallucinated or fabricated entities.
+All sensitive personal identifiers and operational credentials are quarantined in client volatile RAM:
+- **Direct Identifiers:** Full names of patients, clients, executives, and physicians.
+- **Government & Institutional IDs:** Social Security Numbers, Tax IDs, Medical Record Numbers (MRN), policy numbers.
+- **Account & Financial Details:** Bank account numbers, ACH routing numbers, credit card numbers, transaction IDs.
+- **Contact Information:** Personal and corporate email addresses, telephone numbers, fax numbers.
+- **Location & Physical Addresses:** Street addresses, apartment numbers, postal landmarks.
+- **Exact Dates of Birth:** Full birthdates, age indicators, and sensitive anniversary dates.
+- **The Local Vault Mapping Table:** The lookup dictionary mapping synthetic codenames (`PERSON_A`, `ORG_B`) back to raw strings.
 
 ---
 
-## 2. Firestore Metadata-Only Whitelist
+## 2. What Is Sent to the Cloud (Transmitted Payload)
 
-When users sign in to sync their Border Receipts across devices, Veil enforces an absolute whitelist in `firebase/firestore.rules`:
+Veil transmits strictly sanitized, relational document structures to the Cloud Oracle:
+- **Synthetic Codenames:** Placeholder tokens (`PERSON_A`, `DATE_1`, `ID_2`, `ORG_A`) preserving entity relationships.
+- **Clinical & Diagnostic Indicators:** Test descriptions (e.g. `Fasting Blood Glucose`, `Hemoglobin A1c`), numerical values (e.g. `138 mg/dL`), reference intervals, and clinical status flags (`HIGH`, `ELEVATED`).
+- **Contractual & Legal Clauses:** Non-compete terms, indemnification language, governing law provisions.
+- **Financial Balances:** Principal sums and disputed fee amounts required for mathematical analysis.
+- **Task Instructions:** High-level system prompts directing the cloud model's synthesis.
 
-```javascript
-function isAllowedReceiptMetadata() {
-  let allowedKeys = [
-    'ts',
-    'caseFile',
-    'steps',
-    'masked',
-    'charsSent',
-    'route',
-    'outcome'
-  ];
-  return request.resource.data.keys().hasOnly(allowedKeys) &&
-         request.resource.data.ts is number &&
-         request.resource.data.caseFile is string &&
-         request.resource.data.masked is number &&
-         request.resource.data.charsSent is number &&
-         request.resource.data.route is string &&
-         request.resource.data.outcome is string &&
-         request.resource.data.steps is list;
+> [!IMPORTANT]
+> **Honest Disclosure:** Veil dramatically reduces PII exposure, but it does not claim total content anonymity. The medical test results, legal contract wording, and financial statements themselves are sent to the cloud so that Gemini 2.5 Flash can perform high-order reasoning. Veil ensures that raw personal names, account identifiers, and direct contact details stay safely on the user's local machine.
+
+---
+
+## 3. What the Ledger & Cloud Firestore Store
+
+When receipts are synced across sessions or devices, Veil enforces an absolute whitelist in `firebase/firestore.rules`.
+
+### Stored Metadata Whitelist:
+```json
+{
+  "ts": 1732360000000,
+  "caseFile": "medical",
+  "masked": 24,
+  "charsSent": 1399,
+  "route": "HYBRID_OPTIMAL",
+  "outcome": "SUCCESS",
+  "steps": [
+    { "name": "Document Scan", "brain": "DEVICE", "engine": "Rules scan", "ms": 5, "charsIn": 1820, "charsOut": 1399 },
+    { "name": "Customs Gate Audit", "brain": "DEVICE", "engine": "Independent Gate", "ms": 1, "charsIn": 1399, "charsOut": 1399 },
+    { "name": "Cloud Reasoning", "brain": "CLOUD", "engine": "Cloud (Firebase AI Logic)", "ms": 1697, "charsIn": 1399, "charsOut": 820 },
+    { "name": "On-Device Unseal & Verify", "brain": "DEVICE", "engine": "Unseal check (rules)", "ms": 1, "charsIn": 820, "charsOut": 910 }
+  ],
+  "allowances": [
+    { "type": "ADDRESS", "masked": "14***ad" }
+  ]
 }
 ```
 
-Any attempt to write document contents, raw strings, prompts, or vault keys to Firestore is **instantly rejected by Firestore Security Rules**.
+### Absolute Omissions from the Ledger:
+- ❌ **No Document Text:** Neither raw input nor sanitized text is ever saved to Firestore.
+- ❌ **No Prompt Contents:** Task instructions and user questions are omitted.
+- ❌ **No Vault Codenames or Keys:** Codename dictionaries are destroyed upon session reset.
+- ❌ **No Raw Approved PII:** If a user clicks **Allow** at the Customs Gate to permit sending an address or date, only an anonymized snippet (e.g. `14***ad`) is recorded in the ledger.
 
 ---
 
-## 3. Residual Risk Scoring
+## 4. Threat Model & Failure Modes
 
-Veil does not claim infallible magical anonymity; rather, it provides **measurable risk reduction and complete transparency**:
-- **Strict Dial:** Masks all detected entities, dates, addresses, amounts, and personal names.
-- **Balanced Dial:** Shields direct identifiers and financials, while preserving generic calendar dates for temporal reasoning.
-- **Open Dial:** Shields high-risk tokens (SSN, credit cards, emails, phone numbers).
-
-The UI computes a real-time **Residual Risk Note**, alerting users if rare job titles or unique phrasing in the remaining text could provide indirect re-identification clues, and allows one-click custom masking before authorization.
+| Potential Failure Mode | Defense Mechanism | Fallback Behavior |
+|---|---|---|
+| **Intake Scanner Miss** | Conversational PII (e.g. "She turned forty-three") slips past regex patterns. | **Independent Customs Gate:** Separate detector suite and background Gemini Nano audit flag the unmasked entity before release. |
+| **Cloud Model Stand-In** | Cloud LLM ignores prompt and substitutes generic words (`PATIENT`, `PHYSICIAN`). | **Stand-In Detection:** Local unseal checker detects stand-ins and renders an honest diagnostic warning. |
+| **Hallucinated Codenames** | Cloud LLM invents a codename (`PERSON_Z`) not in the vault. | **Hallucination Guard:** Flags the unknown token and marks verification as unverified. |
+| **Cloud Disconnection / Outage** | Network fails, offline simulation enabled, or kill switch active. | **Offline Small-Brain:** Re-routes to on-device rules summary without leaking data. |
+| **Developer API Misuse** | Code attempts to send unshielded string to cloud reasoning function. | **Branded Type Invariant:** `brain.callOracle()` only accepts a stamped `AuditedPayload`. |

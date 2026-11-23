@@ -1,0 +1,25 @@
+ACME INNOVATIONS CORP — CONFIDENTIAL INTERNAL MEMORANDUM
+================================================================================
+DATE: October 14, 2026
+FROM: Sarah Jenkins, VP of Engineering <sarah.jenkins@acme-innovations.example.com>
+TO: David Zhao, Chief Executive Officer
+SUBJECT: Operation Titan: FY2025 Architecture & Capital Deployment Plan
+SECURITY CLASSIFICATION: STRICTLY CONFIDENTIAL // PROPRIETARY
+================================================================================
+
+1. EXECUTIVE SUMMARY & CAPITAL ESCROW:
+Following our quarterly board meeting, this memorandum confirms the allocation of $4,250,000 USD in capital expenditure for FY2025.
+Funds are currently secured in commercial escrow at Chief Financial under Account #4892-1084-291, Routing #121000358.
+Any disbursement exceeding $100,000 USD requires co-signature authorization from Chief Financial Officer Marcus Vance.
+
+2. HARDWARE ARCHITECTURE & VENDOR SELECTION:
+We have finalized the evaluation of competing on-device neural acceleration chips.
+Primary Vendor Selected: Operation Titan
+Secondary Vendor: Elena Rostova <elena.rostova@horizonventures.example.com>
+
+Key technical lead contact: Dr. Robert Sterling, MD (r.sterling@metrohealth.example.com | Phone: (555) 234-8901).
+Target commercial deployment date: March 15, 2027.
+Delivery facility: 1204 Innovation Way, Building 4, Tech Park.
+
+CONFIDENTIALITY NOTICE:
+This memorandum contains proprietary trade secrets of ACME Innovations Corp. Unauthorized reproduction is strictly prohibited.
