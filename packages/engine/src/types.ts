@@ -179,7 +179,7 @@ export interface UnsealResult {
   isOfflineRulesFallback?: boolean;
 }
 
-export type CaseFileId = 'medical' | 'contract' | 'money' | 'reply';
+export type CaseFileId = 'medical' | 'contract' | 'money' | 'reply' | 'ask_anything';
 
 export interface CaseFile {
   id: CaseFileId;
@@ -188,4 +188,5 @@ export interface CaseFile {
   defaultInput: string;
   cloudTaskPrompt: string;
   description: string;
+  defaultQuestion?: string;
 }

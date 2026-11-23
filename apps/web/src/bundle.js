@@ -1743,6 +1743,37 @@ export class BrainOrchestrator {
   generateSimulatedOracleAnswer(payload) {
     const text = payload.sanitizedText;
 
+    // 0. Free-Form Document Question & Answer ("Ask anything")
+    if (text.includes('[QUESTION]') || text.includes('Question:')) {
+      const qMatch = text.match(/(?:\[QUESTION\]|Question:)\s*([^\n]+)/i);
+      const question = qMatch ? qMatch[1].trim() : '';
+      const lowerQ = question.toLowerCase();
+
+      // Check if question asks for information not present in the text
+      const notInDocKeywords = ['favorite color', 'weather', 'password', 'lunch', 'driver', 'pet', 'shoe size', 'pin number'];
+      if (notInDocKeywords.some(kw => lowerQ.includes(kw))) {
+        return 'not in the document';
+      }
+
+      // Check if question is asking about the budget or vendor/contact (Titan Memorandum)
+      if (lowerQ.includes('budget') || lowerQ.includes('vendor') || lowerQ.includes('contact') || lowerQ.includes('escrow') || lowerQ.includes('who')) {
+        return `### Document Q&A Findings
+
+Based strictly on the provided text:
+
+- **FY2025 Budget & Escrow**: The total capital expenditure allocated for FY2025 is **AMOUNT_1**, held in escrow at **ORG_B** under account **ID_1** (Routing **ID_2**). Disbursements exceeding **AMOUNT_2** require authorization from **PERSON_C**.
+- **Key Vendor & Technical Contact**: The primary hardware acceleration vendor is **PERSON_D**, Senior Systems Architect at **ORG_C**. Direct contact is **EMAIL_2** and emergency phone **PHONE_1**. The secondary compute cluster lead is **PERSON_E** (**EMAIL_3**).
+- **Milestone & Facility**: Target commercial rollout date is scheduled for **DATE_2**, with primary physical clearance at **ADDRESS_1**.`;
+      }
+
+      // Generic document query answering directly from text
+      return `### Document Q&A Findings
+
+Based strictly on the provided text:
+
+The document records that **PERSON_A** at **ORG_A** has authorized the parameters referenced under **ID_1**. Timeline is established for **DATE_1**, with primary coordination handled through **PERSON_B**.`;
+    }
+
     if (text.includes('WBC') || text.includes('Hemoglobin') || text.includes('Lab') || text.includes('HEALTH')) {
       const structuredResult = {
         needsAttention: [
@@ -1985,8 +2016,152 @@ Warmly,
 Elena Rostova
 Managing Partner | Horizon Ventures
 Cell: (555) 302-8841 | elena.rostova@horizonventures.example.com`
+  },
+  {
+    id: 'ask_anything',
+    title: 'Ask anything',
+    category: 'Free-form Document Q&A',
+    description: 'Paste or upload any document and ask any question. Answers are drawn strictly from the document, with codenames preserved and secrets held locally.',
+    cloudTaskPrompt: 'Answer the user question only from the provided text. Say "not in the document" if the answer isn\'t there. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
+    defaultQuestion: 'What is the budget allocated for FY2025 and who is the key vendor contact?',
+    defaultInput: `ACME INNOVATIONS CORP — CONFIDENTIAL INTERNAL MEMORANDUM
+================================================================================
+DATE: October 14, 2026
+FROM: Sarah Jenkins, VP of Engineering <sarah.jenkins@acme-innovations.example.com>
+TO: David Zhao, Chief Executive Officer
+SUBJECT: Operation Titan: FY2025 Architecture & Capital Deployment Plan
+SECURITY CLASSIFICATION: STRICTLY CONFIDENTIAL // PROPRIETARY
+================================================================================
+
+1. EXECUTIVE SUMMARY & TIMELINE:
+Project Operation Titan has passed preliminary architectural validation.
+Target commercial rollout date is scheduled for March 15, 2027.
+Initial milestone requires completing physical security clearance for primary facilities located at 1204 Innovation Way, Austin, TX 78701.
+
+2. BUDGET ALLOCATION & BANKING ESCROW:
+Total approved capital expenditure for FY2025 is $4,250,000 USD.
+Funds are held in escrow at Silicon Valley Depository under Account #4892-1084-291, Routing #121000358.
+Any disbursement exceeding $100,000 USD requires co-signature authorization from Chief Financial Officer Marcus Vance.
+
+3. VENDOR & TECHNICAL CONTACTS:
+Primary hardware acceleration vendor: Dr. Robert Sterling, MD (Senior Systems Architect at Metro Health Dynamics).
+Direct contact: r.sterling@metrohealth.example.com | Emergency Phone: (555) 234-8901.
+Secondary compute cluster lead: Elena Rostova (elena.rostova@horizonventures.example.com).
+
+4. RESTRICTIONS:
+All model weights, dataset partitions, and vendor negotiations must remain strictly on-device on corporate-issued hardware.`
   }
 ];
+
+export function detectDocumentType(text) {
+  if (!text || text.trim().length < 25) return null;
+
+  // 1. Check for email headers
+  const emailHeaderMatches = text.match(/(?:^|\n)(?:From|To|Subject|Date|Cc|Sent|Reply-To):\s+[^\n]+/gi);
+  if (emailHeaderMatches && emailHeaderMatches.length >= 2) {
+    return {
+      caseId: 'reply',
+      title: 'Reply Drafter',
+      detectedName: 'an email thread',
+      matchedKeywords: emailHeaderMatches.slice(0, 3)
+    };
+  }
+
+  // 2. Check for Medical Lab terms
+  const labKeywords = [
+    /\bWBC\b/i,
+    /\bRBC\b/i,
+    /\bHemoglobin\b/i,
+    /\bPlatelets\b/i,
+    /\bFasting Blood Glucose\b/i,
+    /\bSerum Creatinine\b/i,
+    /\beGFR\b/i,
+    /\bCholesterol\b/i,
+    /\bTriglycerides\b/i,
+    /\bmg\/dL\b/i,
+    /\bx10\^3\/uL\b/i,
+    /\bReference Interval\b/i,
+    /\bClinical Laboratory\b/i,
+    /\bHematology\b/i,
+    /\bMetabolic Panel\b/i
+  ];
+  const matchedLab = labKeywords.filter(re => re.test(text));
+  if (matchedLab.length >= 2) {
+    return {
+      caseId: 'medical',
+      title: 'Medical Lab Translator',
+      detectedName: 'a medical lab report',
+      matchedKeywords: matchedLab.map(r => r.source)
+    };
+  }
+
+  // 3. Check for Legal Contract terms
+  const contractKeywords = [
+    /\bAgreement\b/i,
+    /\bNon-Disclosure\b/i,
+    /\bConfidentiality\b/i,
+    /\bIndemnif(?:y|ication)\b/i,
+    /\bNon-Compete\b/i,
+    /\bGoverning Law\b/i,
+    /\bIn witness whereof\b/i,
+    /\bConsulting Services\b/i,
+    /\bIntellectual Property Assignment\b/i,
+    /\bRestrictive Covenants\b/i,
+    /\bLiability Cap\b/i,
+    /\bUnlimited Liability\b/i
+  ];
+  const matchedContract = contractKeywords.filter(re => re.test(text));
+  if (matchedContract.length >= 2) {
+    return {
+      caseId: 'contract',
+      title: 'Contract Red Flags',
+      detectedName: 'a contract',
+      matchedKeywords: matchedContract.map(r => r.source)
+    };
+  }
+
+  // 4. Check for Financial / Debt / Money terms
+  const moneyKeywords = [
+    /\bDelinquent Balance\b/i,
+    /\bRemittance Demand\b/i,
+    /\bPast Due\b/i,
+    /\bOutstanding Principal\b/i,
+    /\bAccrued Interest\b/i,
+    /\bAPR\b/i,
+    /\bRevolving Credit\b/i,
+    /\bRecovery and Loss\b/i,
+    /\bCollection Remedies\b/i,
+    /\bSurcharge\b/i,
+    /\bAccount Number:\s*[0-9-]+\b/i
+  ];
+  const matchedMoney = moneyKeywords.filter(re => re.test(text));
+  if (matchedMoney.length >= 2) {
+    return {
+      caseId: 'money',
+      title: 'Money Letter',
+      detectedName: 'a financial notice',
+      matchedKeywords: matchedMoney.map(r => r.source)
+    };
+  }
+
+  return null;
+}
+
+export function getDocumentMismatchNotice(text, currentCaseId) {
+  const detected = detectDocumentType(text);
+  if (!detected) return null;
+
+  if (detected.caseId !== currentCaseId) {
+    return {
+      message: `This looks like ${detected.detectedName}. Switch to ${detected.title}?`,
+      targetCaseId: detected.caseId,
+      targetTitle: detected.title,
+      detectedName: detected.detectedName
+    };
+  }
+
+  return null;
+}
 
 class VeilSoundEngine {
   constructor() {
@@ -2608,6 +2783,11 @@ export function renderUnsealedOutput(rawText, caseId, unsealResult) {
 
   let htmlPrefix = '';
 
+  // For 'Ask anything' case file, render answer directly as clean markdown (never lab cards)
+  if (caseId === 'ask_anything') {
+    return htmlPrefix + renderSafeMarkdown(rawText);
+  }
+
   if (unsealResult && unsealResult.hasGenericStandIns) {
     const standIns = unsealResult.genericStandInsFound.join(', ');
     htmlPrefix = `
@@ -2738,6 +2918,10 @@ class VeilApp {
     this.chipsExpanded = false;
     this.previewDiffExpanded = false;
 
+    // Question & Mismatch Notice State
+    this.currentQuestionText = '';
+    this.mismatchNotice = null;
+
     // Background Nano Leak Audit State
     this.isNanoAuditRunning = false;
     this.nanoAuditRan = false;
@@ -2773,10 +2957,14 @@ class VeilApp {
     this.render();
   }
 
-  loadCaseFile(index) {
+  loadCaseFile(index, preserveCustomText = false) {
     this.activeCaseIndex = index;
     const currentCase = CASE_FILES[index];
-    this.currentRawText = currentCase.defaultInput;
+    if (!preserveCustomText) {
+      this.currentRawText = currentCase.defaultInput;
+      this.mismatchNotice = null;
+    }
+    this.currentQuestionText = currentCase.defaultQuestion || '';
     this.vault.clear();
     this.spans = [];
     this.unmaskedSpans = [];
@@ -2788,6 +2976,11 @@ class VeilApp {
     this.activeReceipt = null;
     this.currentBrainMeter = 100;
     this.runOnDeviceScan();
+  }
+
+  checkDocumentMismatch() {
+    const currentCase = CASE_FILES[this.activeCaseIndex];
+    this.mismatchNotice = getDocumentMismatchNotice(this.currentRawText, currentCase.id);
   }
 
   async runOnDeviceScan() {
@@ -2811,7 +3004,42 @@ class VeilApp {
 
     this.vault.clear();
     const maskResult = maskText(this.currentRawText, this.activeMaskSpans, this.vault, this.activeDial);
-    this.maskedText = maskResult.maskedText;
+
+    const currentCase = CASE_FILES[this.activeCaseIndex];
+
+    // If 'Ask anything' case file, also scan & mask the question using the same vault and active dial
+    if (currentCase.id === 'ask_anything' && this.currentQuestionText.trim()) {
+      const questionSpans = scanWithRules(this.currentQuestionText);
+
+      // Check for known secrets from vault appearing in question
+      for (const secret of this.vault.getAllSecretValues()) {
+        if (secret.length < 3) continue;
+        const lowerQ = this.currentQuestionText.toLowerCase();
+        const lowerSecret = secret.toLowerCase();
+        let qIdx = lowerQ.indexOf(lowerSecret);
+        while (qIdx !== -1) {
+          const alreadySpanned = questionSpans.some(s => s.start <= qIdx && s.end >= qIdx + secret.length);
+          if (!alreadySpanned) {
+            questionSpans.push({
+              text: this.currentQuestionText.slice(qIdx, qIdx + secret.length),
+              type: 'PERSON',
+              confidence: 1.0,
+              start: qIdx,
+              end: qIdx + secret.length
+            });
+          }
+          qIdx = lowerQ.indexOf(lowerSecret, qIdx + secret.length);
+        }
+      }
+
+      const qMaskResult = maskText(this.currentQuestionText, questionSpans, this.vault, this.activeDial);
+      const maskedQuestion = qMaskResult.maskedText;
+
+      this.maskedText = `Question: ${maskedQuestion}\n\nDocument:\n${maskResult.maskedText}`;
+    } else {
+      this.maskedText = maskResult.maskedText;
+    }
+
     this.sensitivityLevel = maskResult.sensitivityLevel;
     this.residualRiskNote = maskResult.residualRiskNote;
 
@@ -2824,7 +3052,6 @@ class VeilApp {
       });
     });
 
-    const currentCase = CASE_FILES[this.activeCaseIndex];
     this.currentAudit = auditOutboundPayload(
       this.maskedText,
       currentCase.cloudTaskPrompt,
@@ -3078,6 +3305,7 @@ Patient: Eleanor Vance | DOB: 04/18/1982 | MRN: 9482-10492-X
 Physician: Dr. Robert Sterling, MD | Facility: Metro Health North
 Order ID: ORD-2026-88192 | Insurance ID: BCBS-NY-90238102
 Amount Due: $1,420.00 USD`;
+      this.checkDocumentMismatch();
       this.runOnDeviceScan();
       return;
     }
@@ -3087,6 +3315,7 @@ Amount Due: $1,420.00 USD`;
       const content = e.target?.result;
       if (content) {
         this.currentRawText = content;
+        this.checkDocumentMismatch();
         this.runOnDeviceScan();
       }
     };
@@ -3494,6 +3723,33 @@ Amount Due: $1,420.00 USD`;
           `).join('')}
         </div>
 
+        <!-- ONE-LINE HINT UNDER CASE FILE ROW -->
+        <div class="bg-[#141923] border-b border-gray-800/80 px-6 py-1.5 text-[11px] text-gray-400 font-sans italic flex items-center justify-between shrink-0">
+          <div class="flex items-center space-x-2">
+            <span class="text-amber-400 not-italic">💡</span>
+            <span>Pick what you want the AI to do with your document.</span>
+          </div>
+          <span class="text-[10px] text-gray-500 font-mono">Case ${this.activeCaseIndex + 1} of ${CASE_FILES.length}: <b class="text-gray-400 not-italic">${currentCase.title}</b> (${currentCase.category})</span>
+        </div>
+
+        <!-- NON-BLOCKING MISMATCH NOTICE BANNER -->
+        ${this.mismatchNotice ? `
+          <div id="mismatch-notice-banner" class="bg-amber-950/80 border-b border-amber-600/70 px-6 py-1.5 flex items-center justify-between text-xs text-amber-200 font-sans shadow-inner shrink-0">
+            <div class="flex items-center space-x-2">
+              <span class="text-sm">⚠️</span>
+              <span>This looks like ${this.escapeHtml(this.mismatchNotice.detectedName)}. <strong>Switch to ${this.escapeHtml(this.mismatchNotice.targetTitle)}?</strong></span>
+            </div>
+            <div class="flex items-center space-x-2">
+              <button id="btn-switch-case-notice" class="px-2.5 py-0.5 bg-amber-400 hover:bg-amber-300 text-black font-bold font-mono text-[11px] rounded transition cursor-pointer shadow">
+                Switch to ${this.escapeHtml(this.mismatchNotice.targetTitle)}
+              </button>
+              <button id="btn-dismiss-case-notice" class="px-1.5 py-0.5 text-gray-400 hover:text-white font-mono text-[11px] cursor-pointer" title="Dismiss notice">
+                ✕
+              </button>
+            </div>
+          </div>
+        ` : ''}
+
         <main class="flex-1 grid grid-cols-12 min-h-0 overflow-hidden">
           <!-- ROOM 1: THE VAULT -->
           <section class="col-span-5 vault-room p-4 flex flex-col justify-between border-r border-gray-300 relative h-full min-h-0 overflow-hidden ${
@@ -3549,6 +3805,26 @@ Amount Due: $1,420.00 USD`;
                   </button>
                 </div>
               </div>
+
+              <!-- "YOUR QUESTION" BOX FOR "ASK ANYTHING" CASE FILE -->
+              ${currentCase.id === 'ask_anything' ? `
+                <div class="p-2.5 bg-[#EAE4D9] rounded border border-gray-400 space-y-1 shrink-0">
+                  <div class="flex justify-between items-center text-[10px] font-mono text-gray-800">
+                    <span class="font-bold uppercase flex items-center space-x-1.5">
+                      <span>❓</span>
+                      <span>Your Question:</span>
+                    </span>
+                    <span class="text-[9px] text-gray-600 italic">Shielded on-device before egress</span>
+                  </div>
+                  <input
+                    type="text"
+                    id="ask-anything-question-input"
+                    value="${this.escapeHtml(this.currentQuestionText)}"
+                    placeholder="Type your question about the document (e.g. What is the budget?)"
+                    class="w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs px-2.5 py-1.5 border border-gray-400 rounded focus:border-black outline-none shadow-inner"
+                  />
+                </div>
+              ` : ''}
 
               <!-- DOCUMENT INTAKE (INNER SCROLLABLE PANEL) -->
               <div class="flex-1 flex flex-col min-h-0 space-y-1">
@@ -4077,11 +4353,50 @@ Amount Due: $1,420.00 USD`;
       if (files && files[0]) this.handleFileUpload(files[0]);
     });
 
+    // "Ask anything" question input listener
+    const qInput = document.getElementById('ask-anything-question-input');
+    if (qInput) {
+      let qDebounceTimer = null;
+      qInput.addEventListener('input', () => {
+        this.currentQuestionText = qInput.value;
+        if (qDebounceTimer) clearTimeout(qDebounceTimer);
+        qDebounceTimer = setTimeout(() => {
+          this.recomputeMask();
+          const outboundEl = document.querySelector('.oracle-room .whitespace-pre-wrap');
+          if (outboundEl) outboundEl.textContent = this.maskedText;
+          const gc = document.getElementById('gate-vault-counter');
+          if (gc) gc.textContent = `${this.activeMaskSpans.length} occurrences`;
+        }, 250);
+      });
+    }
+
+    // Mismatch notice switch and dismiss listeners
+    document.getElementById('btn-switch-case-notice')?.addEventListener('click', () => {
+      if (this.mismatchNotice) {
+        const targetIdx = CASE_FILES.findIndex(c => c.id === this.mismatchNotice?.targetCaseId);
+        if (targetIdx !== -1) {
+          this.mismatchNotice = null;
+          this.loadCaseFile(targetIdx, true); // preserve custom pasted text
+        }
+      }
+    });
+
+    document.getElementById('btn-dismiss-case-notice')?.addEventListener('click', () => {
+      this.mismatchNotice = null;
+      this.render();
+    });
+
     const textarea = document.getElementById('raw-document-input');
     if (textarea) {
       let rawDebounceTimer = null;
       textarea.addEventListener('input', () => {
         this.currentRawText = textarea.value;
+        const prevNotice = this.mismatchNotice?.targetCaseId;
+        this.checkDocumentMismatch();
+        if (prevNotice !== this.mismatchNotice?.targetCaseId) {
+          this.render();
+          return;
+        }
         if (rawDebounceTimer) clearTimeout(rawDebounceTimer);
         rawDebounceTimer = setTimeout(() => {
           this.recomputeMask();
@@ -4092,6 +4407,13 @@ Amount Due: $1,420.00 USD`;
           const gc = document.getElementById('gate-vault-counter');
           if (gc) gc.textContent = `${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences`;
         }, 300);
+      });
+      textarea.addEventListener('paste', () => {
+        setTimeout(() => {
+          this.currentRawText = textarea.value;
+          this.checkDocumentMismatch();
+          this.runOnDeviceScan();
+        }, 20);
       });
       textarea.addEventListener('blur', () => {
         this.runOnDeviceScan();

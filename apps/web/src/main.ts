@@ -1,10 +1,12 @@
 import { LocalVault } from '../../packages/engine/src/vault.ts';
 import { maskText, filterSpansByDial, deduplicateAndMergeSpans } from '../../packages/engine/src/masker.ts';
+import { scanWithRules } from '../../packages/engine/src/rulesScanner.ts';
 import { auditOutboundPayload, sealAndAuthorizePayload } from '../../packages/engine/src/gate.ts';
 import { unsealResponse } from '../../packages/engine/src/unsealer.ts';
 import { ReceiptBuilder } from '../../packages/engine/src/receipt.ts';
 import { decideExecutionRoute, DEFAULT_REMOTE_CONFIG } from '../../packages/engine/src/policy.ts';
 import { brain, BrainStatus } from '../../packages/engine/src/brain.ts';
+import { detectDocumentType, getDocumentMismatchNotice, MismatchNotice } from '../../packages/engine/src/classifier.ts';
 import type {
   SensitiveSpan,
   SensitivityDial,
@@ -61,6 +63,10 @@ class VeilApp {
   private chipsExpanded = false;
   private previewDiffExpanded = false;
 
+  // Question & Mismatch Notice State
+  private currentQuestionText = '';
+  private mismatchNotice: MismatchNotice | null = null;
+
   // Background Nano Leak Audit State
   private isNanoAuditRunning = false;
   private nanoAuditRan = false;
@@ -111,10 +117,14 @@ class VeilApp {
     this.render();
   }
 
-  private loadCaseFile(index: number) {
+  private loadCaseFile(index: number, preserveCustomText = false) {
     this.activeCaseIndex = index;
     const currentCase = CASE_FILES[index];
-    this.currentRawText = currentCase.defaultInput;
+    if (!preserveCustomText) {
+      this.currentRawText = currentCase.defaultInput;
+      this.mismatchNotice = null;
+    }
+    this.currentQuestionText = currentCase.defaultQuestion || '';
     this.vault.clear();
     this.spans = [];
     this.unmaskedSpans = [];
@@ -126,6 +136,11 @@ class VeilApp {
     this.currentBrainMeter = 100;
 
     this.runOnDeviceScan();
+  }
+
+  private checkDocumentMismatch() {
+    const currentCase = CASE_FILES[this.activeCaseIndex];
+    this.mismatchNotice = getDocumentMismatchNotice(this.currentRawText, currentCase.id);
   }
 
   private async runOnDeviceScan() {
@@ -150,7 +165,43 @@ class VeilApp {
 
     this.vault.clear();
     const maskResult = maskText(this.currentRawText, this.activeMaskSpans, this.vault, this.activeDial);
-    this.maskedText = maskResult.maskedText;
+
+    const currentCase = CASE_FILES[this.activeCaseIndex];
+
+    // If 'Ask anything' case file, also scan & mask the question using the same vault and active dial
+    if (currentCase.id === 'ask_anything' && this.currentQuestionText.trim()) {
+      const questionSpans = scanWithRules(this.currentQuestionText);
+
+      // Check for known secrets from vault appearing in question (e.g. names, IDs, dates)
+      for (const secret of this.vault.getAllSecretValues()) {
+        if (secret.length < 3) continue;
+        const lowerQ = this.currentQuestionText.toLowerCase();
+        const lowerSecret = secret.toLowerCase();
+        let qIdx = lowerQ.indexOf(lowerSecret);
+        while (qIdx !== -1) {
+          const alreadySpanned = questionSpans.some(s => s.start <= qIdx && s.end >= qIdx + secret.length);
+          if (!alreadySpanned) {
+            questionSpans.push({
+              text: this.currentQuestionText.slice(qIdx, qIdx + secret.length),
+              type: 'PERSON',
+              confidence: 1.0,
+              start: qIdx,
+              end: qIdx + secret.length
+            });
+          }
+          qIdx = lowerQ.indexOf(lowerSecret, qIdx + secret.length);
+        }
+      }
+
+      const qMaskResult = maskText(this.currentQuestionText, questionSpans, this.vault, this.activeDial);
+      const maskedQuestion = qMaskResult.maskedText;
+
+      // The outbound payload combines the masked question and the masked document
+      this.maskedText = `Question: ${maskedQuestion}\n\nDocument:\n${maskResult.maskedText}`;
+    } else {
+      this.maskedText = maskResult.maskedText;
+    }
+
     this.sensitivityLevel = maskResult.sensitivityLevel;
     this.residualRiskNote = maskResult.residualRiskNote;
 
@@ -163,7 +214,6 @@ class VeilApp {
       });
     });
 
-    const currentCase = CASE_FILES[this.activeCaseIndex];
     this.currentAudit = auditOutboundPayload(
       this.maskedText,
       currentCase.cloudTaskPrompt,
@@ -418,6 +468,7 @@ Document: Medical Diagnostic Billing Statement
 Patient: Eleanor Vance | DOB: 04/18/1982 | MRN: 9482-10492-X
 Physician: Dr. Robert Sterling, MD | Amount Due: $1,420.00 USD
 Notice: Insurance claim pending authorization with BCBS.`;
+      this.checkDocumentMismatch();
       this.runOnDeviceScan();
       return;
     }
@@ -427,6 +478,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
       const content = e.target?.result as string;
       if (content) {
         this.currentRawText = content;
+        this.checkDocumentMismatch();
         this.runOnDeviceScan();
       }
     };
@@ -838,6 +890,33 @@ Notice: Insurance claim pending authorization with BCBS.`;
           `).join('')}
         </div>
 
+        <!-- ONE-LINE HINT UNDER CASE FILE ROW -->
+        <div class="bg-[#141923] border-b border-gray-800/80 px-6 py-1.5 text-[11px] text-gray-400 font-sans italic flex items-center justify-between shrink-0">
+          <div class="flex items-center space-x-2">
+            <span class="text-amber-400 not-italic">💡</span>
+            <span>Pick what you want the AI to do with your document.</span>
+          </div>
+          <span class="text-[10px] text-gray-500 font-mono">Case ${this.activeCaseIndex + 1} of ${CASE_FILES.length}: <b class="text-gray-400 not-italic">${currentCase.title}</b> (${currentCase.category})</span>
+        </div>
+
+        <!-- NON-BLOCKING MISMATCH NOTICE BANNER -->
+        ${this.mismatchNotice ? `
+          <div id="mismatch-notice-banner" class="bg-amber-950/80 border-b border-amber-600/70 px-6 py-1.5 flex items-center justify-between text-xs text-amber-200 font-sans shadow-inner shrink-0">
+            <div class="flex items-center space-x-2">
+              <span class="text-sm">⚠️</span>
+              <span>This looks like ${this.escapeHtml(this.mismatchNotice.detectedName)}. <strong>Switch to ${this.escapeHtml(this.mismatchNotice.targetTitle)}?</strong></span>
+            </div>
+            <div class="flex items-center space-x-2">
+              <button id="btn-switch-case-notice" class="px-2.5 py-0.5 bg-amber-400 hover:bg-amber-300 text-black font-bold font-mono text-[11px] rounded transition cursor-pointer shadow">
+                Switch to ${this.escapeHtml(this.mismatchNotice.targetTitle)}
+              </button>
+              <button id="btn-dismiss-case-notice" class="px-1.5 py-0.5 text-gray-400 hover:text-white font-mono text-[11px] cursor-pointer" title="Dismiss notice">
+                ✕
+              </button>
+            </div>
+          </div>
+        ` : ''}
+
         <main class="flex-1 grid grid-cols-12 min-h-0 overflow-hidden">
           <!-- ROOM 1: THE VAULT -->
           <section class="col-span-5 vault-room p-4 flex flex-col justify-between border-r border-gray-300 relative h-full min-h-0 overflow-hidden ${
@@ -893,6 +972,26 @@ Notice: Insurance claim pending authorization with BCBS.`;
                   </button>
                 </div>
               </div>
+
+              <!-- "YOUR QUESTION" BOX FOR "ASK ANYTHING" CASE FILE -->
+              ${currentCase.id === 'ask_anything' ? `
+                <div class="p-2.5 bg-[#EAE4D9] rounded border border-gray-400 space-y-1 shrink-0">
+                  <div class="flex justify-between items-center text-[10px] font-mono text-gray-800">
+                    <span class="font-bold uppercase flex items-center space-x-1.5">
+                      <span>❓</span>
+                      <span>Your Question:</span>
+                    </span>
+                    <span class="text-[9px] text-gray-600 italic">Shielded on-device before egress</span>
+                  </div>
+                  <input
+                    type="text"
+                    id="ask-anything-question-input"
+                    value="${this.escapeHtml(this.currentQuestionText)}"
+                    placeholder="Type your question about the document (e.g. What is the budget?)"
+                    class="w-full bg-[#FAF8F5] text-[#14110F] font-mono text-xs px-2.5 py-1.5 border border-gray-400 rounded focus:border-black outline-none shadow-inner"
+                  />
+                </div>
+              ` : ''}
 
               <!-- DOCUMENT INTAKE (INNER SCROLLABLE PANEL) -->
               <div class="flex-1 flex flex-col min-h-0 space-y-1">
@@ -1436,11 +1535,50 @@ Notice: Insurance claim pending authorization with BCBS.`;
       if (files && files[0]) this.handleFileUpload(files[0]);
     });
 
+    // "Ask anything" free-form question input listener
+    const qInput = document.getElementById('ask-anything-question-input') as HTMLInputElement;
+    if (qInput) {
+      let qDebounceTimer: any = null;
+      qInput.addEventListener('input', () => {
+        this.currentQuestionText = qInput.value;
+        if (qDebounceTimer) clearTimeout(qDebounceTimer);
+        qDebounceTimer = setTimeout(() => {
+          this.recomputeMask();
+          const outboundEl = document.querySelector('.oracle-room .whitespace-pre-wrap');
+          if (outboundEl) outboundEl.textContent = this.maskedText;
+          const gc = document.getElementById('gate-vault-counter');
+          if (gc) gc.textContent = `${this.activeMaskSpans.length} occurrences`;
+        }, 250);
+      });
+    }
+
+    // Mismatch notice switch and dismiss listeners
+    document.getElementById('btn-switch-case-notice')?.addEventListener('click', () => {
+      if (this.mismatchNotice) {
+        const targetIdx = CASE_FILES.findIndex(c => c.id === this.mismatchNotice?.targetCaseId);
+        if (targetIdx !== -1) {
+          this.mismatchNotice = null;
+          this.loadCaseFile(targetIdx, true); // preserve custom pasted text
+        }
+      }
+    });
+
+    document.getElementById('btn-dismiss-case-notice')?.addEventListener('click', () => {
+      this.mismatchNotice = null;
+      this.render();
+    });
+
     const textarea = document.getElementById('raw-document-input') as HTMLTextAreaElement;
     if (textarea) {
       let rawDebounceTimer: any = null;
       textarea.addEventListener('input', () => {
         this.currentRawText = textarea.value;
+        const prevNotice = this.mismatchNotice?.targetCaseId;
+        this.checkDocumentMismatch();
+        if (prevNotice !== this.mismatchNotice?.targetCaseId) {
+          this.render();
+          return;
+        }
         if (rawDebounceTimer) clearTimeout(rawDebounceTimer);
         rawDebounceTimer = setTimeout(() => {
           this.recomputeMask();
@@ -1451,6 +1589,13 @@ Notice: Insurance claim pending authorization with BCBS.`;
           const gc = document.getElementById('gate-vault-counter');
           if (gc) gc.textContent = `${this.vault.size()} secrets, ${this.activeMaskSpans.length} occurrences`;
         }, 300);
+      });
+      textarea.addEventListener('paste', () => {
+        setTimeout(() => {
+          this.currentRawText = textarea.value;
+          this.checkDocumentMismatch();
+          this.runOnDeviceScan();
+        }, 20);
       });
       textarea.addEventListener('blur', () => {
         this.runOnDeviceScan();

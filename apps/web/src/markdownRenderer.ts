@@ -260,6 +260,11 @@ export function renderUnsealedOutput(
 
   let htmlPrefix = '';
 
+  // For 'Ask anything' case file, render answer directly as clean markdown (never lab cards)
+  if (caseId === 'ask_anything') {
+    return htmlPrefix + renderSafeMarkdown(rawText);
+  }
+
   // Generic stand-in warning banner
   if (unsealResult?.hasGenericStandIns) {
     const standIns = unsealResult.genericStandInsFound.join(', ');

@@ -9,3 +9,4 @@ export * from './policy.ts';
 export * from './receipt.ts';
 export * from './brain.ts';
 export * from './firebaseClient.ts';
+export * from './classifier.ts';

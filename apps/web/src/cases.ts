@@ -134,5 +134,39 @@ Warmly,
 Elena Rostova
 Managing Partner | Horizon Ventures
 Cell: (555) 302-8841 | elena.rostova@horizonventures.example.com`
+  },
+  {
+    id: 'ask_anything',
+    title: 'Ask anything',
+    category: 'Free-form Document Q&A',
+    description: 'Paste or upload any document and ask any question. Answers are drawn strictly from the document, with codenames preserved and secrets held locally.',
+    cloudTaskPrompt: 'Answer the user question only from the provided text. Say "not in the document" if the answer isn\'t there. Reproduce placeholder tokens (PERSON_A, DATE_1, ID_2, ORG_A) exactly and never replace them with generic words; do not comment on privacy.',
+    defaultQuestion: 'What is the budget allocated for FY2025 and who is the key vendor contact?',
+    defaultInput: `ACME INNOVATIONS CORP — CONFIDENTIAL INTERNAL MEMORANDUM
+================================================================================
+DATE: October 14, 2026
+FROM: Sarah Jenkins, VP of Engineering <sarah.jenkins@acme-innovations.example.com>
+TO: David Zhao, Chief Executive Officer
+SUBJECT: Operation Titan: FY2025 Architecture & Capital Deployment Plan
+SECURITY CLASSIFICATION: STRICTLY CONFIDENTIAL // PROPRIETARY
+================================================================================
+
+1. EXECUTIVE SUMMARY & TIMELINE:
+Project Operation Titan has passed preliminary architectural validation.
+Target commercial rollout date is scheduled for March 15, 2027.
+Initial milestone requires completing physical security clearance for primary facilities located at 1204 Innovation Way, Austin, TX 78701.
+
+2. BUDGET ALLOCATION & BANKING ESCROW:
+Total approved capital expenditure for FY2025 is $4,250,000 USD.
+Funds are held in escrow at Silicon Valley Depository under Account #4892-1084-291, Routing #121000358.
+Any disbursement exceeding $100,000 USD requires co-signature authorization from Chief Financial Officer Marcus Vance.
+
+3. VENDOR & TECHNICAL CONTACTS:
+Primary hardware acceleration vendor: Dr. Robert Sterling, MD (Senior Systems Architect at Metro Health Dynamics).
+Direct contact: r.sterling@metrohealth.example.com | Emergency Phone: (555) 234-8901.
+Secondary compute cluster lead: Elena Rostova (elena.rostova@horizonventures.example.com).
+
+4. RESTRICTIONS:
+All model weights, dataset partitions, and vendor negotiations must remain strictly on-device on corporate-issued hardware.`
   }
 ];

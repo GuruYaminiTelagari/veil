@@ -15,8 +15,11 @@ import {
   buildOfflineRulesSummary,
   maskAllowance,
   brain,
-  getOnDeviceStatus
+  getOnDeviceStatus,
+  detectDocumentType,
+  getDocumentMismatchNotice
 } from '../src/index.ts';
+import { renderUnsealedOutput } from '../../../apps/web/src/markdownRenderer.ts';
 import type { SensitiveSpan } from '../src/types.ts';
 
 test('Property 1: Round Trip Idempotency — unseal(mask(text)) === originalText', () => {
@@ -710,4 +713,111 @@ test('Property 23: 3-Way Compute Split & Step Engine Naming Invariant', () => {
 
   // 3. Validate Warmup presence
   assert.strictEqual(typeof brain.warmup, 'function', 'brain.warmup must be an exported method');
+});
+
+test('Property 24: Question Masking Invariant — question goes through same scanner & gate as document using unified vault', () => {
+  const vault = new LocalVault();
+  const docText = 'ACME INNOVATIONS memo. Author: Dr. Sarah Jenkins, VP of Engineering. Recipient: Mr. David Zhao, CEO. Budget: $4,250,000 USD.';
+  const docSpans = scanWithRules(docText);
+  const maskedDoc = maskText(docText, docSpans, vault, 'Strict');
+
+  // Verify document secrets are masked
+  assert.ok(!maskedDoc.maskedText.includes('Dr. Sarah Jenkins'));
+  assert.ok(!maskedDoc.maskedText.includes('Mr. David Zhao'));
+  assert.ok(!maskedDoc.maskedText.includes('$4,250,000 USD'));
+
+  // Question references document secret ('Mr. David Zhao') AND introduces new secret ('15 March 2027')
+  const questionText = 'What is Mr. David Zhao allocating for the 15 March 2027 launch?';
+  const questionSpans = scanWithRules(questionText);
+
+  // Cross-reference vault secrets into question
+  for (const secret of vault.getAllSecretValues()) {
+    if (secret.length < 3) continue;
+    const idx = questionText.indexOf(secret);
+    if (idx !== -1 && !questionSpans.some(s => s.start <= idx && s.end >= idx + secret.length)) {
+      questionSpans.push({
+        text: secret,
+        type: 'PERSON',
+        confidence: 1.0,
+        start: idx,
+        end: idx + secret.length
+      });
+    }
+  }
+
+  const maskedQuestion = maskText(questionText, questionSpans, vault, 'Strict');
+
+  // 1. Secret from document ("Mr. David Zhao") must receive the EXACT same codename as in the document!
+  const davidCodename = vault.getOrAssignCodename('Mr. David Zhao', 'PERSON');
+  assert.ok(maskedDoc.maskedText.includes(davidCodename), 'Doc must contain David Zhao codename');
+  assert.ok(maskedQuestion.maskedText.includes(davidCodename), 'Question must use exact same codename for David Zhao');
+  assert.ok(!maskedQuestion.maskedText.includes('Mr. David Zhao'), 'Raw secret "Mr. David Zhao" must not be in masked question');
+
+  // 2. New secret from question ("15 March 2027") must be masked in the question and stored in the vault
+  assert.ok(!maskedQuestion.maskedText.includes('15 March 2027'), 'New date secret must be masked');
+  assert.ok(vault.hasOriginal('15 March 2027'), 'New secret from question must be added to vault');
+
+  // 3. Combined outbound payload passes Customs Gate
+  const combinedOutbound = `Question: ${maskedQuestion.maskedText}\n\nDocument:\n${maskedDoc.maskedText}`;
+  const audit = auditOutboundPayload(combinedOutbound, 'Answer the question', vault);
+  assert.strictEqual(audit.passed, true, 'Combined outbound payload must pass gate audit');
+  assert.strictEqual(audit.leaksFound.length, 0);
+});
+
+test('Property 25: Case Type Detection & Mismatch Notice Invariant — contract pasted under Medical Lab Translator triggers Contract Red Flags notice', () => {
+  const contractSample = `CONSULTING SERVICES & INTELLECTUAL PROPERTY ASSIGNMENT AGREEMENT
+Between Apex Dynamics Inc. and Consultant Julian Mercer.
+1. Non-compete: Consultant agrees to a 36-month non-compete covenant within North America.
+2. Indemnification: Consultant shall defend, indemnify and hold harmless Company without monetary limitation.
+In witness whereof, the parties execute this Agreement.`;
+
+  // 1. Detected under 'medical' -> triggers non-blocking notice for 'contract'
+  const mismatchUnderMedical = getDocumentMismatchNotice(contractSample, 'medical');
+  assert.ok(mismatchUnderMedical, 'Must return mismatch notice when contract is pasted under Medical Lab Translator');
+  assert.strictEqual(mismatchUnderMedical.targetCaseId, 'contract');
+  assert.strictEqual(mismatchUnderMedical.targetTitle, 'Contract Red Flags');
+  assert.strictEqual(mismatchUnderMedical.message, 'This looks like a contract. Switch to Contract Red Flags?');
+
+  // 2. Detected under 'contract' -> already matches, so notice is null
+  const mismatchUnderContract = getDocumentMismatchNotice(contractSample, 'contract');
+  assert.strictEqual(mismatchUnderContract, null, 'Must return null when contract is pasted under Contract Red Flags');
+
+  // 3. Lab sample pasted under 'contract' -> triggers Medical Lab Translator notice
+  const labSample = `METROPOLITAN GENERAL HEALTH SYSTEM
+CLINICAL LABORATORY SERVICES
+Fasting Blood Glucose 138 mg/dL (70 - 99 mg/dL) HIGH [!]
+Hemoglobin A1c 6.8 % (< 5.7 %) ELEVATED [!]
+White Blood Cell (WBC) 6.8 x10^3/uL Reference Interval 4.0 - 11.0 NORMAL`;
+
+  const mismatchUnderLab = getDocumentMismatchNotice(labSample, 'contract');
+  assert.ok(mismatchUnderLab);
+  assert.strictEqual(mismatchUnderLab.targetCaseId, 'medical');
+  assert.strictEqual(mismatchUnderLab.targetTitle, 'Medical Lab Translator');
+});
+
+test('Property 26: "Ask anything" Markdown Rendering Invariant — renders clean sanitized markdown and never lab cards', () => {
+  const markdownText = `### Document Q&A Findings
+
+Based strictly on the provided text:
+
+- **Approved Capital Budget**: **$4,250,000 USD** is allocated for FY2025.
+- **Key Vendor Contact**: **Dr. Robert Sterling** (\`r.sterling@metrohealth.example.com\`).
+- **Target Launch**: **15 March 2027**.
+
+> Note: All facilities require physical security clearance.`;
+
+  // Render under 'ask_anything'
+  const html = renderUnsealedOutput(markdownText, 'ask_anything');
+
+  // 1. Must render styled markdown headings and list items
+  assert.ok(html.includes('<h3 class="text-xs font-bold font-serif text-amber-300'), 'Must render h3 heading');
+  assert.ok(html.includes('<strong class="text-amber-200 font-bold">$4,250,000 USD</strong>'), 'Must render bold text');
+  assert.ok(html.includes('<code class="bg-[#181E29]'), 'Must render code block');
+  assert.ok(html.includes('<blockquote class="border-l-2'), 'Must render blockquote');
+  assert.ok(html.includes('<li>'), 'Must render list items');
+
+  // 2. Must NEVER render medical lab card containers or structured lab card fallback notices
+  assert.ok(!html.includes('Indicators Needing Attention'), 'Must not render medical lab cards');
+  assert.ok(!html.includes('Important Clinical Safety Notice'), 'Must not render medical safety notice');
+  assert.ok(!html.includes('Structured Clinical Card Parsing Notice'), 'Must not render structured lab card parsing fallback notice');
 });
