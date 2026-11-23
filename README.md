@@ -163,9 +163,9 @@ npm run bench
 
 Documents Processed:               120
 Total Ground Truth Entities:       690
-Entities Masked by Local Engine:   480
+Entities Masked by Local Engine:   558
 Deterministic Rules Precision:     100.0%
-Deterministic Rules Recall:        69.6%
+Deterministic Rules Recall:        80.9%
 Customs Gate Outbound Leak Checks: 100% Passed
 High-Risk Egress Leaks to Cloud:   0 (0.0% leakage)
 
