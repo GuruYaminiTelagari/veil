@@ -1,12 +1,12 @@
-import { LocalVault } from '../../packages/engine/src/vault.ts';
-import { maskText, filterSpansByDial, deduplicateAndMergeSpans } from '../../packages/engine/src/masker.ts';
-import { scanWithRules } from '../../packages/engine/src/rulesScanner.ts';
-import { auditOutboundPayload, sealAndAuthorizePayload } from '../../packages/engine/src/gate.ts';
-import { unsealResponse } from '../../packages/engine/src/unsealer.ts';
-import { ReceiptBuilder } from '../../packages/engine/src/receipt.ts';
-import { decideExecutionRoute, DEFAULT_REMOTE_CONFIG } from '../../packages/engine/src/policy.ts';
-import { brain, BrainStatus } from '../../packages/engine/src/brain.ts';
-import { detectDocumentType, getDocumentMismatchNotice, MismatchNotice } from '../../packages/engine/src/classifier.ts';
+import { LocalVault } from '../../../packages/engine/src/vault.ts';
+import { maskText, filterSpansByDial, deduplicateAndMergeSpans } from '../../../packages/engine/src/masker.ts';
+import { scanWithRules } from '../../../packages/engine/src/rulesScanner.ts';
+import { auditOutboundPayload, sealAndAuthorizePayload } from '../../../packages/engine/src/gate.ts';
+import { unsealResponse } from '../../../packages/engine/src/unsealer.ts';
+import { ReceiptBuilder } from '../../../packages/engine/src/receipt.ts';
+import { decideExecutionRoute, DEFAULT_REMOTE_CONFIG } from '../../../packages/engine/src/policy.ts';
+import { brain, BrainStatus } from '../../../packages/engine/src/brain.ts';
+import { detectDocumentType, getDocumentMismatchNotice, MismatchNotice } from '../../../packages/engine/src/classifier.ts';
 import type {
   SensitiveSpan,
   SensitivityDial,
@@ -15,7 +15,7 @@ import type {
   LeakAuditResult,
   AuditFlaggedItem,
   UnsealResult
-} from '../../packages/engine/src/types.ts';
+} from '../../../packages/engine/src/types.ts';
 import { CASE_FILES } from './cases.ts';
 import { sound } from './audio.ts';
 import { renderBrainMeterSVG } from './brainMeter.ts';
@@ -24,6 +24,14 @@ import { renderJudgeDrawer } from './judgeDrawer.ts';
 import { renderLedgerModal } from './ledgerModal.ts';
 import { renderPouchModal, PouchItem } from './pouchModal.ts';
 import { renderUnsealedOutput } from './markdownRenderer.ts';
+
+// Startup: Set self.FIREBASE_APPCHECK_DEBUG_TOKEN before initializeAppCheck runs
+if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+  const storedDebugToken = localStorage.getItem('veil_appcheck_debug_token');
+  if (storedDebugToken) {
+    (self as any).FIREBASE_APPCHECK_DEBUG_TOKEN = storedDebugToken;
+  }
+}
 
 const ICONS = {
   folder: `<svg class="w-3.5 h-3.5 inline-block mr-1 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>`,
@@ -101,7 +109,7 @@ class VeilApp {
 
     // Warm up the on-device session at page load to eliminate cold-start latency
     if (this.brainStatus?.onDeviceStatus === 'available') {
-      brain.warmup().catch(err => console.warn('Warmup catch:', err));
+      brain.warmup().catch((err: any) => console.warn('Warmup catch:', err));
     }
 
     // Load saved receipts from local storage
@@ -179,7 +187,7 @@ class VeilApp {
         const lowerSecret = secret.toLowerCase();
         let qIdx = lowerQ.indexOf(lowerSecret);
         while (qIdx !== -1) {
-          const alreadySpanned = questionSpans.some(s => s.start <= qIdx && s.end >= qIdx + secret.length);
+          const alreadySpanned = questionSpans.some((s: any) => s.start <= qIdx && s.end >= qIdx + secret.length);
           if (!alreadySpanned) {
             questionSpans.push({
               text: this.currentQuestionText.slice(qIdx, qIdx + secret.length),
@@ -249,11 +257,11 @@ class VeilApp {
 
     try {
       const nanoFindings = await this.nanoAuditPromise;
-      if (this.maskedText === targetMaskedText && this.currentAudit) {
+      if (this.maskedText === targetMaskedText && this.currentAudit && nanoFindings) {
         let foundNew = false;
         for (const item of nanoFindings) {
           if (!this.approvedTokens.has(item.token) && !this.currentAudit.leaksFound.includes(item.token)) {
-            if (!this.currentAudit.itemsNeedingReview.some(r => r.token === item.token)) {
+            if (!this.currentAudit.itemsNeedingReview.some((r: any) => r.token === item.token)) {
               this.currentAudit.itemsNeedingReview.push(item);
               this.currentAudit.unreviewedCount++;
               this.currentAudit.passed = false;
@@ -610,7 +618,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
         const findings = (raceResult as any).findings || [];
         for (const item of findings) {
           if (!this.approvedTokens.has(item.token) && !this.currentAudit?.leaksFound.includes(item.token)) {
-            if (!this.currentAudit?.itemsNeedingReview.some(r => r.token === item.token)) {
+            if (!this.currentAudit?.itemsNeedingReview.some((r: any) => r.token === item.token)) {
               this.currentAudit?.itemsNeedingReview.push(item);
               if (this.currentAudit) {
                 this.currentAudit.unreviewedCount++;
@@ -676,7 +684,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
       let streamBuffer = '';
       const cloudResult = await brain.callOracle(
         auditedPayload,
-        chunk => {
+        (chunk: string) => {
           streamBuffer += chunk;
           this.cloudResponse = streamBuffer;
           this.renderOracleText();
@@ -1176,11 +1184,11 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 </div>
 
                 <!-- INDEPENDENT AUDIT REVIEW ITEMS WITH CONTEXT HIGHLIGHTS -->
-                ${(!gatePassed && this.currentAudit?.itemsNeedingReview?.length > 0) ? `
+                ${(!gatePassed && (this.currentAudit?.itemsNeedingReview?.length ?? 0) > 0) ? `
                   <div class="pt-1.5 border-t border-gray-700/80 space-y-1">
                     <div class="text-[8px] uppercase tracking-wider text-amber-400 font-bold">Unshielded Items Flagged:</div>
                     <div class="max-h-24 overflow-y-auto space-y-1">
-                      ${this.currentAudit.itemsNeedingReview.map(item => `
+                      ${(this.currentAudit?.itemsNeedingReview || []).map((item: any) => `
                         <div class="p-1 bg-[#10141D] border border-amber-800/80 rounded space-y-0.5 shadow">
                           <div class="flex items-center justify-between">
                             <div class="flex items-center space-x-1.5 shrink-0">
@@ -1289,7 +1297,6 @@ Notice: Insurance claim pending authorization with BCBS.`;
                 </div>
                 <div id="oracle-streaming-content" class="flex-1 min-h-0 w-full bg-[#0D1117] text-white text-xs p-3 rounded border border-gray-700 overflow-y-auto leading-relaxed select-text">
                   ${(this.unsealedResponse || this.cloudResponse) ? 
-                    renderUnsealedOutput(this.unsealedResponse || this.cloudResponse, currentCase.id, this.unsealResult) : `
                     renderUnsealedOutput(this.unsealedResponse || this.cloudResponse, currentCase.id, this.unsealResult) : `
                     <div class="p-2.5 bg-[#121620] border border-gray-700/80 rounded space-y-2 font-sans">
                       <div class="flex items-center justify-between border-b border-gray-700/60 pb-1.5">
@@ -1680,7 +1687,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
         if (btnSpan) btnSpan.textContent = '⏳ Starting download...';
 
         try {
-          await brain.downloadOnDeviceModel(pct => {
+          await brain.downloadOnDeviceModel((pct: number) => {
             if (statusEl) statusEl.textContent = `Downloading Gemini Nano model: ${pct}%`;
             if (btnSpan) btnSpan.textContent = `Downloading ${pct}%`;
             this.brainStatus.downloadProgress = pct;
@@ -1729,6 +1736,27 @@ Notice: Insurance claim pending authorization with BCBS.`;
       this.forcedMode = 'FORCE_CLOUD';
       this.render();
     });
+
+    // App Check debug token actions for judges
+    const btnSaveDebugToken = document.getElementById('btn-save-debug-token');
+    if (btnSaveDebugToken) {
+      btnSaveDebugToken.addEventListener('click', () => {
+        const input = document.getElementById('input-appcheck-debug-token') as HTMLInputElement;
+        const val = input?.value.trim();
+        if (val) {
+          localStorage.setItem('veil_appcheck_debug_token', val);
+          location.reload();
+        }
+      });
+    }
+
+    const btnClearDebugToken = document.getElementById('btn-clear-debug-token');
+    if (btnClearDebugToken) {
+      btnClearDebugToken.addEventListener('click', () => {
+        localStorage.removeItem('veil_appcheck_debug_token');
+        location.reload();
+      });
+    }
 
     const offToggle = document.getElementById('toggle-sim-offline') as HTMLInputElement;
     if (offToggle) {

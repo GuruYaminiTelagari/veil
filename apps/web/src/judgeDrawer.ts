@@ -1,4 +1,4 @@
-import type { BrainStatus } from '../../packages/engine/src/brain.ts';
+import type { BrainStatus } from '../../../packages/engine/src/brain.ts';
 
 export function renderJudgeDrawer(
   status: BrainStatus,
@@ -41,11 +41,70 @@ export function renderJudgeDrawer(
         </div>
         <div>
           <span class="text-gray-400 block text-[9px]">FIREBASE AI LOGIC:</span>
-          <span class="font-bold text-sky-400">READY (brain.ts)</span>
+          <span class="font-bold text-sky-400">READY (gemini-2.5-flash)</span>
         </div>
         <div>
           <span class="text-gray-400 block text-[9px]">APP CHECK STATUS:</span>
-          <span class="font-bold text-emerald-400">DEBUG TOKEN ACTIVE</span>
+          ${
+            status.appCheckOk
+              ? '<span class="font-bold text-emerald-400">✓ TOKEN ACTIVE</span>'
+              : (status.appCheckError
+                  ? '<span class="font-bold text-rose-400">⚠️ FAILED</span>'
+                  : '<span class="font-bold text-amber-300">UNREGISTERED</span>')
+          }
+        </div>
+      </div>
+
+      <!-- App Check Debug Token for Judges -->
+      <div class="bg-[#111620] p-3 rounded border border-gray-800 space-y-2">
+        <div class="flex items-center justify-between">
+          <div class="text-[10px] font-bold text-amber-300 uppercase">App Check Debug Token for Judges</div>
+          <span class="text-[9px] ${status.appCheckOk ? 'text-emerald-400' : 'text-gray-400'}">
+            ${status.appCheckOk ? 'Verified' : 'Manual token registration'}
+          </span>
+        </div>
+        <div class="text-[10px] text-gray-400">
+          Paste a judge debug token generated in the Chrome Console or from your Firebase Project Console.
+        </div>
+        <div class="flex space-x-1.5">
+          <input
+            type="text"
+            id="input-appcheck-debug-token"
+            value="${status.storedDebugToken || ''}"
+            placeholder="Paste debug token UUID here"
+            class="flex-1 bg-[#0A0D14] border border-gray-700 px-2 py-1 rounded text-[10px] text-white font-mono placeholder-gray-600 focus:outline-none focus:border-amber-400"
+          />
+          <button id="btn-save-debug-token" class="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-black font-bold text-[10px] rounded transition cursor-pointer">
+            Save & Reload
+          </button>
+          ${
+            status.storedDebugToken
+              ? `<button id="btn-clear-debug-token" class="px-2 py-1 bg-gray-800 hover:bg-gray-700 text-gray-300 text-[10px] rounded transition cursor-pointer" title="Clear token">✕</button>`
+              : ''
+          }
+        </div>
+        ${
+          status.appCheckError
+            ? `<div class="p-2 bg-rose-950/70 border border-rose-800/80 rounded text-[10px] text-rose-300 leading-normal space-y-1">
+                <div><b>App Check Error:</b> ${status.appCheckError}</div>
+                <div>See <a href="docs/JUDGES.md" target="_blank" class="underline text-amber-300 hover:text-amber-200">docs/JUDGES.md</a> for step-by-step token registration instructions.</div>
+              </div>`
+            : ''
+        }
+      </div>
+
+      <!-- Live Remote Config Parameters -->
+      <div class="bg-[#111620] p-3 rounded border border-gray-800 space-y-1.5 text-[10px]">
+        <div class="flex items-center justify-between pb-1 border-b border-gray-800">
+          <span class="font-bold text-amber-300 uppercase">Live Remote Config Parameters</span>
+          <span class="text-emerald-400 font-bold">Fetched (Active)</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-gray-300 font-mono text-[9.5px]">
+          <div>cloud_enabled: <span class="font-bold ${status.remoteConfigPolicy?.cloudEnabled !== false ? 'text-emerald-400' : 'text-rose-400'}">${status.remoteConfigPolicy?.cloudEnabled !== false ? 'true' : 'false'}</span></div>
+          <div>complexity_threshold: <span class="font-bold text-amber-300">${status.remoteConfigPolicy?.complexityThreshold ?? 600} chars</span></div>
+          <div>default_sensitivity: <span class="font-bold text-amber-300">${status.remoteConfigPolicy?.defaultSensitivity ?? 'Strict'}</span></div>
+          <div>prompt.version: <span class="font-bold text-sky-400">${status.remoteConfigPolicy?.promptVersion ?? '2026.11.1'}</span></div>
+          <div>max_chunk_chars: <span class="font-bold text-gray-400">${status.remoteConfigPolicy?.maxChunkChars ?? 1500}</span></div>
         </div>
       </div>
 

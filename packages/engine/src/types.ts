@@ -75,6 +75,7 @@ export interface AuditFlaggedItem {
   contextSnippet: string;
   isCritical: boolean;
   approved?: boolean;
+  isMissedByScanner?: boolean;
 }
 
 export interface LeakAuditResult {
@@ -97,6 +98,10 @@ export interface BrainStatus {
   chromeVersion: string;
   backendConfigured: boolean;
   appCheckActive: boolean;
+  appCheckOk?: boolean;
+  appCheckError?: string | null;
+  storedDebugToken?: string | null;
+  remoteConfigPolicy?: RemoteConfigPolicy;
 }
 
 export interface StepRecord {

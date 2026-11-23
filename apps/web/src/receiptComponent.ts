@@ -1,14 +1,14 @@
-import type { BorderReceipt } from '../../packages/engine/src/types.ts';
+import type { BorderReceipt } from '../../../packages/engine/src/types.ts';
 
 export function renderReceiptHTML(receipt: BorderReceipt): string {
   const dateStr = new Date(receipt.ts).toISOString().replace('T', ' ').substring(0, 19);
 
-  const deviceSteps = receipt.steps.filter(s => s.brain === 'DEVICE').length;
+  const deviceSteps = receipt.steps.filter((s: any) => s.brain === 'DEVICE').length;
   const totalSteps = receipt.steps.length;
 
   const stepsRows = receipt.steps
     .map(
-      s => `
+      (s: any) => `
     <div class="flex justify-between items-center py-1.5 border-b border-dashed border-gray-300 text-xs font-mono">
       <div class="flex items-center space-x-2 min-w-0">
         <span class="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${

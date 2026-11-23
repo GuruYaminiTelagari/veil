@@ -72,3 +72,30 @@ To prove that raw user secrets never leave your laptop:
 6. Look at the response: The cloud Oracle returns recommendations using `PERSON_A`.
 7. Back in the browser window, watch the wax seals break: `PERSON_A` is unsealed back to `Eleanor Vance` locally in memory!
 8. Inspect the **Border Receipt**: Check the compute split and verify that secrets stayed home.
+
+---
+
+## 5. Firebase App Check & Debug Tokens for Judges
+
+Veil integrates with **Firebase App Check** to ensure only authorized callers access Cloud AI Logic and Firestore:
+- **Production Mode:** Protected via reCAPTCHA v3/Enterprise (`VITE_RECAPTCHA_SITE_KEY`).
+- **Judge Evaluation Mode:** If you are testing from an unverified domain or clean profile where reCAPTCHA is not configured for your test origin:
+  1. Click **⚖️ Judge Diagnostics** in the upper-right corner.
+  2. Check **App Check Status**: If it displays `⚠️ FAILED` or `UNREGISTERED`, paste your debug token into the **App Check Debug Token for Judges** input field.
+  3. Click **Save & Reload**.
+  4. On page reload, the token is stored in `localStorage` and passed to `self.FIREBASE_APPCHECK_DEBUG_TOKEN` before Firebase initializes.
+  5. The status indicator will turn green: `✓ TOKEN ACTIVE`.
+
+---
+
+## 6. Clean Chrome Profile Testing Checklist (Live Hosted URL)
+
+Follow this short checklist to evaluate Veil on the live Firebase Hosting URL in a clean profile:
+1. **Initial Page Load:** Open the live URL. Verify that the app fills the viewport with no page scroll, all 5 case files are present, and the hint reads *"Pick what you want the AI to do with your document."*
+2. **App Check Status:** Open **⚖️ Judge Diagnostics**. Confirm App Check is active (or paste your debug token if evaluating a staging instance).
+3. **Customs Gate Audit:** Select **Medical Lab Translator**. The document shows Eleanor Vance. Notice the middle column shows `1 item needs review` (Eleanor Vance). Click **Shield** or **Allow**. The release stamp unlocks to golden `PRESS & HOLD`.
+4. **Egress Authorization & Cloud Streaming:** Press & hold the stamp (or double click). Observe the streaming cloud reasoning in Room 3. Notice that all transmitted text uses codenames (`PERSON_A`, `ORG_A`), which unseal into real text locally once received.
+5. **Inspect Border Receipt:** The receipt modal shows the 3-way compute breakdown (Rules scan, Customs Gate Audit, Cloud Reasoning, On-Device Unseal).
+6. **Force Device & Force Cloud:** In **⚖️ Judge Diagnostics**, switch to `Force Device Only`. Notice that processing runs 100% on-device. Switch to `Force Cloud Only` to test cloud priority.
+7. **Simulate Offline Mode:** Toggle `Simulate Offline Mode`. The Vault desk lamp stays lit, the Oracle room dims to sleep, and the task queues into the Pouch Queue.
+8. **Remote Config Kill Switch:** Toggle `Remote Config Kill Switch (cloud_enabled)`. Cloud inference is immediately quarantined and small-brain rules extraction activates without code redeployments.

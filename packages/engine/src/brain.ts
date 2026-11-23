@@ -31,8 +31,8 @@ try {
   getAI = firebaseAI.getAI;
   getGenerativeModel = firebaseAI.getGenerativeModel;
   GoogleAIBackend = firebaseAI.GoogleAIBackend;
-  if (firebaseAI.InferenceMode) {
-    InferenceMode = firebaseAI.InferenceMode;
+  if ((firebaseAI as any).InferenceMode) {
+    InferenceMode = (firebaseAI as any).InferenceMode;
   }
 } catch {
   // Graceful fallback in environments before npm install
@@ -42,6 +42,13 @@ import type { AuditedPayload, SensitiveSpan, OnDeviceModelStatus, BrainStatus, A
 import { scanWithRules, NON_ENTITY_VOCABULARY } from './rulesScanner.ts';
 import { deduplicateAndMergeSpans } from './masker.ts';
 import { extractContextSnippet } from './gate.ts';
+import { firebaseClient } from './firebaseClient.ts';
+
+/**
+ * Current Gemini production model in Firebase AI Logic / Google AI.
+ * Retained in one single constant as per architectural requirements.
+ */
+export const CLOUD_GEMINI_MODEL = 'gemini-2.5-flash';
 
 export type { BrainStatus, OnDeviceModelStatus };
 
@@ -192,6 +199,7 @@ export class BrainOrchestrator {
   private downloadProgress = 0;
   private warmSession: any = null;
   private isWarmedUp = false;
+  public lastCloudError: string | null = null;
 
   constructor() {
     // Lazy initialized when config is provided or upon first call
@@ -296,42 +304,44 @@ export class BrainOrchestrator {
     if (this.isInitialized) return;
 
     try {
-      if (typeof getApps === 'function' && getApps().length > 0) {
+      firebaseClient.init(firebaseConfig);
+      this.app = firebaseClient.getApp();
+
+      if (!this.app && typeof getApps === 'function' && getApps().length > 0) {
         this.app = getApps()[0];
-      } else if (typeof initializeApp === 'function') {
-        if (firebaseConfig && firebaseConfig.apiKey) {
-          this.app = initializeApp(firebaseConfig);
-        } else {
-          // Fallback placeholder app for local evaluation/testing
-          this.app = initializeApp({
-            apiKey: 'AIzaSy_MOCK_VAL_FOR_LOCAL_JUDGE_EVAL',
-            authDomain: 'veil-hybrid-ai.firebaseapp.com',
-            projectId: 'veil-hybrid-ai',
-            appId: '1:123456789:web:abcdef'
-          });
-        }
+      } else if (!this.app && typeof initializeApp === 'function') {
+        const env = (typeof import.meta !== 'undefined' && (import.meta as any).env) || {};
+        this.app = initializeApp(firebaseConfig || {
+          apiKey: env.VITE_FIREBASE_API_KEY || 'AIzaSy_MOCK_VAL_FOR_LOCAL_JUDGE_EVAL',
+          authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'veil-hybrid-ai.firebaseapp.com',
+          projectId: env.VITE_FIREBASE_PROJECT_ID || 'veil-hybrid-ai',
+          appId: env.VITE_FIREBASE_APP_ID || '1:123456789:web:abcdef'
+        });
       }
 
-      if (this.app) {
+      if (this.app && typeof getAI === 'function') {
         // Instantiate Firebase AI Logic backend
         try {
           this.aiInstance = getAI(this.app, { backend: new GoogleAIBackend() });
 
           // 1. Scanner: Strictly ONLY_ON_DEVICE
           this.scannerModel = getGenerativeModel(this.aiInstance, {
+            model: CLOUD_GEMINI_MODEL,
             mode: InferenceMode.ONLY_ON_DEVICE,
             generationConfig: {
               responseMimeType: 'application/json'
             }
           });
 
-          // 2. Oracle: PREFER_IN_CLOUD for heavy reasoning over sanitized text
+          // 2. Oracle: PREFER_IN_CLOUD with current Gemini model
           this.oracleModel = getGenerativeModel(this.aiInstance, {
+            model: CLOUD_GEMINI_MODEL,
             mode: InferenceMode.PREFER_IN_CLOUD
           });
 
           // 3. Small Brain: ONLY_ON_DEVICE for offline execution
           this.smallBrainModel = getGenerativeModel(this.aiInstance, {
+            model: CLOUD_GEMINI_MODEL,
             mode: InferenceMode.ONLY_ON_DEVICE
           });
         } catch (e) {
@@ -358,6 +368,8 @@ export class BrainOrchestrator {
     const onDeviceStatus = await getOnDeviceStatus();
     const onDeviceAvailable = onDeviceStatus === 'available';
     const modelReadyStatus = onDeviceStatus === 'available' ? 'readily' : (onDeviceStatus === 'downloadable' ? 'after-download' : 'no');
+    const appCheckState = firebaseClient.getAppCheckStatus();
+    const remotePolicy = await firebaseClient.fetchRemoteConfigPolicy();
 
     return {
       onDeviceAvailable,
@@ -366,7 +378,11 @@ export class BrainOrchestrator {
       downloadProgress: this.downloadProgress,
       chromeVersion,
       backendConfigured: !!this.aiInstance,
-      appCheckActive: true
+      appCheckActive: !!firebaseClient.getAppCheck(),
+      appCheckOk: appCheckState.ok,
+      appCheckError: appCheckState.error,
+      storedDebugToken: appCheckState.storedDebugToken,
+      remoteConfigPolicy: remotePolicy
     };
   }
 
@@ -616,8 +632,31 @@ export class BrainOrchestrator {
           engine,
           inferenceMode
         };
-      } catch (err) {
-        console.warn('Firebase AI Logic oracle call fallback to simulation:', err);
+      } catch (err: any) {
+        console.error('Firebase AI Logic oracle call error:', err);
+        const errMsg = err?.message || String(err);
+        this.lastCloudError = errMsg;
+
+        // Surface the exact error if the cloud call fails (quota, App Check, model name)
+        let formattedError = '';
+        if (errMsg.toLowerCase().includes('app check') || errMsg.toLowerCase().includes('appcheck') || errMsg.includes('401') || errMsg.includes('403')) {
+          formattedError = `### ⚠️ Firebase App Check Verification Failed\n\n**Error:** \`${errMsg}\`\n\nJudges: To register your debug token or enable App Check, please refer to [docs/JUDGES.md](docs/JUDGES.md) or paste your debug token in the **⚖️ Judge Diagnostics** drawer.`;
+        } else if (errMsg.includes('429') || errMsg.toLowerCase().includes('quota') || errMsg.includes('RESOURCE_EXHAUSTED')) {
+          formattedError = `### ⚠️ Firebase AI Logic Quota Exceeded\n\n**Error:** \`429 RESOURCE_EXHAUSTED - ${errMsg}\`\n\nThe Google AI / Vertex AI quota has been exceeded for this project. Please retry shortly or check Firebase billing.`;
+        } else if (errMsg.includes('404') || errMsg.toLowerCase().includes('not found') || errMsg.toLowerCase().includes('model')) {
+          formattedError = `### ⚠️ Model Name Error\n\n**Configured Model:** \`${CLOUD_GEMINI_MODEL}\`\n**Error:** \`${errMsg}\`\n\nPlease confirm that \`${CLOUD_GEMINI_MODEL}\` is enabled in your Google Cloud / Firebase console.`;
+        } else {
+          formattedError = `### ⚠️ Cloud Reasoning Error\n\n**Error:** \`${errMsg}\`\n\nPlease check browser network console or see [docs/JUDGES.md](docs/JUDGES.md) for diagnostics.`;
+        }
+
+        if (onChunk) onChunk(formattedError);
+        return {
+          text: formattedError,
+          ms: Math.max(1, Date.now() - startTime),
+          brain: 'CLOUD',
+          engine: `${engine} (Error: ${errMsg.slice(0, 32)})`,
+          inferenceMode
+        };
       }
     }
 

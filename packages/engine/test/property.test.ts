@@ -133,7 +133,7 @@ describe('Veil Property-Based Privacy Verification', () => {
   it('Property 5: Policy safety — sensitive steps are ONLY_ON_DEVICE under all conditions', () => {
     fc.assert(
       fc.property(
-        fc.integer({ min: 10, maxLength: 50000 }),
+        fc.integer({ min: 10, max: 50000 }),
         fc.boolean(),
         fc.boolean(),
         fc.constantFrom('NORMAL', 'FORCE_DEVICE', 'FORCE_CLOUD'),

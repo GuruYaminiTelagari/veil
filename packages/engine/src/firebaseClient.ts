@@ -26,7 +26,9 @@ import { DEFAULT_REMOTE_CONFIG } from './policy.ts';
 export interface FirebaseClientState {
   app: any;
   appCheckActive: boolean;
-  debugToken: string;
+  appCheckOk: boolean;
+  appCheckError: string | null;
+  debugToken: string | null;
   userId: string | null;
   remoteConfigSynced: boolean;
   firestoreActive: boolean;
@@ -39,24 +41,44 @@ export class FirebaseClient {
   private remoteConfig: any = null;
   private appCheck: any = null;
   private currentUserId: string | null = null;
-  private debugToken: string = 'VEIL_JUDGE_DEBUG_TOKEN_2026_HYBRID_AI';
+  private appCheckOk: boolean = false;
+  private appCheckError: string | null = null;
+  private storedDebugToken: string | null = null;
   private isConfigured: boolean = false;
 
   constructor() {
     this.init();
   }
 
+  public getApp(): any {
+    return this.app;
+  }
+
+  public getAppCheck(): any {
+    return this.appCheck;
+  }
+
+  public getAppCheckStatus(): { ok: boolean; error: string | null; storedDebugToken: string | null } {
+    return {
+      ok: this.appCheckOk,
+      error: this.appCheckError,
+      storedDebugToken: this.storedDebugToken
+    };
+  }
+
   /**
-   * Initializes Firebase services with default/eval credentials or environment config.
+   * Initializes Firebase services with environment config, production App Check, or judge debug token.
    */
   public async init(customConfig?: Record<string, any>): Promise<FirebaseClientState> {
+    const env = (typeof import.meta !== 'undefined' && (import.meta as any).env) || {};
+
     const config = customConfig || {
-      apiKey: 'AIzaSy_VEIL_HACKATHON_DEMO_KEY_2026',
-      authDomain: 'veil-hybrid-ai.firebaseapp.com',
-      projectId: 'veil-hybrid-ai',
-      storageBucket: 'veil-hybrid-ai.appspot.com',
-      messagingSenderId: '1029384756',
-      appId: '1:1029384756:web:83921049281029'
+      apiKey: env.VITE_FIREBASE_API_KEY || 'AIzaSy_PLACEHOLDER_DEMO_KEY',
+      authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'veil-hybrid-ai.firebaseapp.com',
+      projectId: env.VITE_FIREBASE_PROJECT_ID || 'veil-hybrid-ai',
+      storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'veil-hybrid-ai.appspot.com',
+      messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '1029384756',
+      appId: env.VITE_FIREBASE_APP_ID || '1:1029384756:web:83921049281029'
     };
 
     try {
@@ -69,24 +91,69 @@ export class FirebaseClient {
       // Offline fallback in mock evaluation environments
     }
 
-    // 1. Initialize Firebase App Check with Debug Provider for Hackathon Judges
+    // 1. Initialize Firebase App Check
+    // Debug tokens for judges: read from localStorage and set self.FIREBASE_APPCHECK_DEBUG_TOKEN on startup
     if (typeof window !== 'undefined') {
       try {
-        (window as any).FIREBASE_APPCHECK_DEBUG_TOKEN = this.debugToken;
+        this.storedDebugToken = typeof localStorage !== 'undefined' ? localStorage.getItem('veil_appcheck_debug_token') : null;
+        if (this.storedDebugToken) {
+          (self as any).FIREBASE_APPCHECK_DEBUG_TOKEN = this.storedDebugToken;
+        }
+
         const appCheckModule = await import('firebase/app-check').catch(() => null);
         if (appCheckModule && this.app) {
-          this.appCheck = appCheckModule.initializeAppCheck(this.app, {
-            provider: new appCheckModule.CustomProvider({
+          const recaptchaSiteKey = env.VITE_RECAPTCHA_SITE_KEY;
+          let provider: any = null;
+
+          if (this.storedDebugToken) {
+            // Judge debug token stored in localStorage
+            provider = new appCheckModule.CustomProvider({
               getToken: async () => ({
-                token: this.debugToken,
+                token: this.storedDebugToken as string,
                 expireTimeMillis: Date.now() + 3600 * 1000
               })
-            }),
-            isTokenAutoRefreshEnabled: true
-          });
+            });
+          } else if (recaptchaSiteKey) {
+            // Production reCAPTCHA provider (never hardcoded, read from VITE_RECAPTCHA_SITE_KEY)
+            provider = new appCheckModule.ReCaptchaV3Provider(recaptchaSiteKey);
+          } else if (typeof location !== 'undefined' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+            // Local development auto-debug mode
+            (self as any).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+            provider = new appCheckModule.CustomProvider({
+              getToken: async () => ({
+                token: 'LOCAL_DEV_DEBUG_TOKEN',
+                expireTimeMillis: Date.now() + 3600 * 1000
+              })
+            });
+          }
+
+          if (provider) {
+            this.appCheck = appCheckModule.initializeAppCheck(this.app, {
+              provider,
+              isTokenAutoRefreshEnabled: true
+            });
+
+            try {
+              const tokenRes = await appCheckModule.getToken(this.appCheck, false);
+              if (tokenRes && tokenRes.token) {
+                this.appCheckOk = true;
+                this.appCheckError = null;
+              } else {
+                this.appCheckOk = false;
+                this.appCheckError = 'No App Check token returned';
+              }
+            } catch (tokErr: any) {
+              this.appCheckOk = false;
+              this.appCheckError = tokErr?.message || String(tokErr);
+            }
+          } else {
+            this.appCheckOk = false;
+            this.appCheckError = 'No App Check provider configured (VITE_RECAPTCHA_SITE_KEY unset)';
+          }
         }
-      } catch (err) {
-        console.info('App Check initialized in evaluation debug mode.');
+      } catch (err: any) {
+        this.appCheckOk = false;
+        this.appCheckError = err?.message || String(err);
       }
     }
 
@@ -114,9 +181,11 @@ export class FirebaseClient {
         this.remoteConfig = rcModule.getRemoteConfig(this.app);
         this.remoteConfig.settings.minimumFetchIntervalMillis = 60000;
         this.remoteConfig.defaultConfig = {
+          'cloud_enabled': DEFAULT_REMOTE_CONFIG.cloudEnabled,
           'routing.cloud_enabled': DEFAULT_REMOTE_CONFIG.cloudEnabled,
           'routing.complexity_threshold': DEFAULT_REMOTE_CONFIG.complexityThreshold,
           'routing.default_sensitivity': DEFAULT_REMOTE_CONFIG.defaultSensitivity,
+          'prompt.version': DEFAULT_REMOTE_CONFIG.promptVersion,
           'limits.max_chunk_chars': DEFAULT_REMOTE_CONFIG.maxChunkChars
         };
         await rcModule.fetchAndActivate(this.remoteConfig);
@@ -142,16 +211,19 @@ export class FirebaseClient {
   public getState(): FirebaseClientState {
     return {
       app: this.app,
-      appCheckActive: true,
-      debugToken: this.debugToken,
+      appCheckActive: !!this.appCheck,
+      appCheckOk: this.appCheckOk,
+      appCheckError: this.appCheckError,
+      debugToken: this.storedDebugToken,
       userId: this.currentUserId || 'anon_judge_eval',
       remoteConfigSynced: !!this.remoteConfig,
-      firestoreActive: true
+      firestoreActive: !!this.firestore
     };
   }
 
   /**
    * Fetches the latest dynamic policy from Firebase Remote Config.
+   * Defines cloud_enabled, routing thresholds, and prompt version with safe defaults.
    */
   public async fetchRemoteConfigPolicy(): Promise<RemoteConfigPolicy> {
     if (!this.remoteConfig) {
@@ -161,17 +233,36 @@ export class FirebaseClient {
     try {
       const rcModule = await import('firebase/remote-config');
       await rcModule.fetchAndActivate(this.remoteConfig);
-      const cloudEnabled = rcModule.getBoolean(this.remoteConfig, 'routing.cloud_enabled');
-      const threshold = rcModule.getNumber(this.remoteConfig, 'routing.complexity_threshold');
-      const sensitivity = rcModule.getString(this.remoteConfig, 'routing.default_sensitivity') as any;
-      const maxChunk = rcModule.getNumber(this.remoteConfig, 'limits.max_chunk_chars');
+      
+      // Support both cloud_enabled and routing.cloud_enabled
+      const cloudVal = rcModule.getValue(this.remoteConfig, 'cloud_enabled');
+      const routingCloudVal = rcModule.getValue(this.remoteConfig, 'routing.cloud_enabled');
+      let cloudEnabled = DEFAULT_REMOTE_CONFIG.cloudEnabled;
+      if (cloudVal && cloudVal.asString()) {
+        cloudEnabled = cloudVal.asBoolean();
+      } else if (routingCloudVal && routingCloudVal.asString()) {
+        cloudEnabled = routingCloudVal.asBoolean();
+      }
+
+      const thresholdVal = rcModule.getValue(this.remoteConfig, 'routing.complexity_threshold');
+      const threshold = thresholdVal && thresholdVal.asString() ? thresholdVal.asNumber() : DEFAULT_REMOTE_CONFIG.complexityThreshold;
+
+      const sensitivityVal = rcModule.getValue(this.remoteConfig, 'routing.default_sensitivity');
+      const sensitivity = sensitivityVal && sensitivityVal.asString() ? (sensitivityVal.asString() as any) : DEFAULT_REMOTE_CONFIG.defaultSensitivity;
+
+      const promptVal = rcModule.getValue(this.remoteConfig, 'prompt.version');
+      const promptVersion = promptVal && promptVal.asString() ? promptVal.asString() : DEFAULT_REMOTE_CONFIG.promptVersion;
+
+      const maxChunkVal = rcModule.getValue(this.remoteConfig, 'limits.max_chunk_chars');
+      const maxChunk = maxChunkVal && maxChunkVal.asString() ? maxChunkVal.asNumber() : DEFAULT_REMOTE_CONFIG.maxChunkChars;
 
       return {
         ...DEFAULT_REMOTE_CONFIG,
-        cloudEnabled: typeof cloudEnabled === 'boolean' ? cloudEnabled : true,
-        complexityThreshold: threshold || 600,
-        defaultSensitivity: sensitivity || 'Strict',
-        maxChunkChars: maxChunk || 1500
+        cloudEnabled,
+        complexityThreshold: threshold || DEFAULT_REMOTE_CONFIG.complexityThreshold,
+        defaultSensitivity: sensitivity || DEFAULT_REMOTE_CONFIG.defaultSensitivity,
+        promptVersion: promptVersion || DEFAULT_REMOTE_CONFIG.promptVersion,
+        maxChunkChars: maxChunk || DEFAULT_REMOTE_CONFIG.maxChunkChars
       };
     } catch (e) {
       return DEFAULT_REMOTE_CONFIG;

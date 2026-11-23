@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Veil — The cloud thinks. Your device keeps the secrets.</title>
+    <!-- Chrome Origin Trial for Prompt API (optional on localhost/flagged Chrome; required on deployed HTTPS origin if flags not enabled) -->
+    <meta http-equiv="origin-trial" content="%VITE_ORIGIN_TRIAL_TOKEN%" />
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -14,6 +16,6 @@
   </head>
   <body class="bg-[#0E121A] select-text h-screen w-screen overflow-hidden m-0 p-0">
     <div id="app" class="h-full w-full overflow-hidden"></div>
-    <script type="module" src="./src/bundle.js?v=20"></script>
+    <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

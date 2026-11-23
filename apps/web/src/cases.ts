@@ -1,4 +1,4 @@
-import type { CaseFile } from '../../packages/engine/src/types.ts';
+import type { CaseFile } from '../../../packages/engine/src/types.ts';
 
 export const CASE_FILES: CaseFile[] = [
   {

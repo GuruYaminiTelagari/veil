@@ -9,10 +9,11 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build --workspaces",
-    "test": "npm --workspace=@veil/engine test",
-    "bench": "npm --workspace=@veil/engine run bench",
-    "dev": "npm --workspace=@veil/web run dev"
+    "dev": "npm --workspace=@veil/web run dev",
+    "build": "npm --workspace=@veil/engine run build && npm --workspace=@veil/web run build",
+    "deploy": "npm run build && firebase deploy --only hosting",
+    "test": "node --test --experimental-strip-types packages/engine/test/property_runner.ts",
+    "bench": "node --experimental-strip-types packages/engine/bench/runBench.ts"
   },
   "devDependencies": {
     "typescript": "^5.7.2"

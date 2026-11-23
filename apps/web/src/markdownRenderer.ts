@@ -1,4 +1,4 @@
-import type { UnsealResult } from '../../packages/engine/src/types.ts';
+import type { UnsealResult } from '../../../packages/engine/src/types.ts';
 
 /**
  * Escapes unsafe HTML characters to prevent XSS attacks while permitting

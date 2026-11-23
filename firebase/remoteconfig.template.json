@@ -1,10 +1,17 @@
 {
   "parameters": {
-    "routing.cloud_enabled": {
+    "cloud_enabled": {
       "defaultValue": {
         "value": "true"
       },
       "description": "Global emergency kill switch to disable cloud inference and force small-brain quarantine",
+      "valueType": "BOOLEAN"
+    },
+    "routing.cloud_enabled": {
+      "defaultValue": {
+        "value": "true"
+      },
+      "description": "Global emergency kill switch (namespaced alias)",
       "valueType": "BOOLEAN"
     },
     "routing.complexity_threshold": {

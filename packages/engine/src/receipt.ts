@@ -99,7 +99,7 @@ export class ReceiptBuilder {
     return this;
   }
 
-  public setApprovedTokens(tokens: Array<string | { type?: string; text?: string; masked?: string }>): this {
+  public setApprovedTokens(tokens: Iterable<string | { type?: string; text?: string; masked?: string }>): this {
     this.approvedTokens = [];
     this.approvedAllowances = [];
     for (const t of tokens) {

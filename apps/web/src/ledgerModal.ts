@@ -1,4 +1,4 @@
-import type { BorderReceipt } from '../../packages/engine/src/types.ts';
+import type { BorderReceipt } from '../../../packages/engine/src/types.ts';
 
 export function renderLedgerModal(receipts: BorderReceipt[]): string {
   const totalRuns = receipts.length;
