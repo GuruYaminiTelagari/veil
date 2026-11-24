@@ -29,7 +29,7 @@ Every day, individuals and employees hold sensitive documents they want AI to an
 
 ## 🔗 Live Demo & Video
 
-- **Live Hosted Application:** [https://veil-hybrid-ai.web.app](https://veil-hybrid-ai.web.app) *(Deployment placeholder)*
+- **Live Hosted Application:** [https://veil-2026.web.app](https://veil-2026.web.app)
 - **3-Minute Demonstration Video:** [https://youtu.be/placeholder](https://youtu.be/placeholder) *(Video placeholder)*
 
 ---
