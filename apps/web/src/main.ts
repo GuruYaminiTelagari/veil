@@ -91,6 +91,7 @@ class VeilApp {
   // Judge / Config State
   private forcedMode: 'NORMAL' | 'FORCE_DEVICE' | 'FORCE_CLOUD' = 'NORMAL';
   private isSimulatedOffline = false;
+  private isJudgeDrawerOpen = false;
   private cloudKillSwitch = true;
   private plainMode = false;
   private soundEnabled = false;
@@ -588,6 +589,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
     const receiptBuilder = new ReceiptBuilder(currentCase.id);
     receiptBuilder.setRoute(route.route);
     receiptBuilder.setApprovedTokens(Array.from(this.approvedTokens));
+    receiptBuilder.setMaskStats(this.vault.size(), this.maskedText.length, this.currentRawText.length, this.activeMaskSpans.length);
 
     // 1. Record Scan step (honest label: "On-device model scan" only if model actually ran, else "Rules scan")
     const usedModel = this.lastScanResult?.usedModel ?? false;
@@ -827,6 +829,10 @@ Notice: Insurance claim pending authorization with BCBS.`;
     this.holdProgress = 0;
     this.isReleasing = false;
     this.approvedTokens.clear();
+    this.isSimulatedOffline = false;
+    this.forcedMode = 'NORMAL';
+    this.cloudKillSwitch = true;
+    this.isJudgeDrawerOpen = false;
     this.loadCaseFile(0);
     sound.playPouchSwoosh();
   }
@@ -1405,7 +1411,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
         ${this.showLedgerModal ? renderLedgerModal(this.receiptHistory) : ''}
         ${this.showPouchModal ? renderPouchModal(this.pouchQueue, !this.isSimulatedOffline) : ''}
 
-        <div id="judge-drawer-container" class="fixed bottom-0 right-4 max-w-sm w-full max-h-[85vh] overflow-y-auto rounded-t-xl border-t-2 border-x-2 border-amber-500/60 shadow-2xl z-50 transform translate-y-full transition-transform duration-300">
+        <div id="judge-drawer-container" class="fixed bottom-0 right-4 max-w-sm w-full max-h-[85vh] overflow-y-auto rounded-t-xl border-t-2 border-x-2 border-amber-500/60 shadow-2xl z-50 transform ${this.isJudgeDrawerOpen ? '' : 'translate-y-full'} transition-transform duration-300">
           <div class="flex justify-end p-2 bg-[#181E29] border-b border-gray-800">
             <button id="btn-close-judge" class="text-gray-400 hover:text-white font-mono text-xs px-2 py-0.5 bg-gray-800 rounded cursor-pointer">✕ Close Drawer</button>
           </div>
@@ -1675,12 +1681,19 @@ Notice: Insurance claim pending authorization with BCBS.`;
 
     const drawer = document.getElementById('judge-drawer-container');
     document.getElementById('toggle-judge-btn')?.addEventListener('click', () => {
-      drawer?.classList.remove('translate-y-full');
+      this.isJudgeDrawerOpen = !this.isJudgeDrawerOpen;
+      if (this.isJudgeDrawerOpen) {
+        drawer?.classList.remove('translate-y-full');
+      } else {
+        drawer?.classList.add('translate-y-full');
+      }
     });
     document.getElementById('btn-close-judge')?.addEventListener('click', () => {
+      this.isJudgeDrawerOpen = false;
       drawer?.classList.add('translate-y-full');
     });
     document.getElementById('btn-close-judge-drawer')?.addEventListener('click', () => {
+      this.isJudgeDrawerOpen = false;
       drawer?.classList.add('translate-y-full');
     });
 
@@ -1727,6 +1740,7 @@ Notice: Insurance claim pending authorization with BCBS.`;
           this.currentRawText += `\n\n=== Personal Notes ===\n${samplePlantedLines}\n`;
         }
         this.runOnDeviceScan();
+        this.isJudgeDrawerOpen = false;
         drawer?.classList.add('translate-y-full');
       });
     }
