@@ -66,7 +66,9 @@ export const NON_ENTITY_VOCABULARY = new Set([
   'Account Holder', 'Delinquent Balance', 'Final Remittance', 'Notice Date',
   'Managing Partner', 'Horizon Ventures', 'Executive Committee', 'Internal Executive',
   'CapEx Re', 'Governing Law', 'State Of', 'The Cloud', 'The Customs',
-  'Border Receipt', 'Medical Translator', 'Contract Red', 'Money Letter', 'Reply Drafter'
+  'Border Receipt', 'Medical Translator', 'Contract Red', 'Money Letter', 'Reply Drafter',
+  'Operation Titan', 'Project Operation', 'Internal Memorandum', 'Confidential Internal',
+  'Capital Deployment', 'Executive Summary', 'Technical Contacts', 'Architecture Capital'
 ]);
 
 /**
@@ -167,7 +169,7 @@ export function scanWithRules(text: string): SensitiveSpan[] {
 
   // 9. Facilities, Organizations, Clinics, and Header Organizations
   // Matches: METROPOLITAN GENERAL HEALTH SYSTEM, Metro Health North, MERIDIAN PACIFIC FINANCIAL GROUP, Apex Dynamics Inc., etc.
-  const facilityRegex = /\b(?:[A-Za-z0-9&'.-]+(?:[ \t]+[A-Za-z0-9&'.-]+)*[ \t]+(?:Health(?:[ \t]+(?:System|Systems|Network|Center|Group))?|HEALTH(?:[ \t]+(?:SYSTEM|SYSTEMS|NETWORK|CENTER|GROUP))?|Hospital|HOSPITAL|Clinic|CLINIC|Medical Center|MEDICAL CENTER|Laboratory|LABORATORY|Laboratories|LABORATORIES|Systems|SYSTEMS|System|SYSTEM|Dynamics Inc\.|DYNAMICS INC\.|Dynamics|DYNAMICS|Capital|CAPITAL|Ventures|VENTURES|Financial Group|FINANCIAL GROUP|GROUP)(?:[ \t]+(?:North|South|East|West|Central|Main|Plaza|Branch|NORTH|SOUTH|EAST|WEST|CENTRAL))?)\b/g;
+  const facilityRegex = /\b(?:[A-Za-z0-9&'.-]+(?:[ \t]+[A-Za-z0-9&'.-]+)*[ \t]+(?:Health(?:[ \t]+(?:System|Systems|Network|Center|Group))?|HEALTH(?:[ \t]+(?:SYSTEM|SYSTEMS|NETWORK|CENTER|GROUP))?|Hospital|HOSPITAL|Clinic|CLINIC|Medical Center|MEDICAL CENTER|Laboratory|LABORATORY|Laboratories|LABORATORIES|Systems|SYSTEMS|System|SYSTEM|Dynamics Inc\.|DYNAMICS INC\.|Dynamics|DYNAMICS|Capital|CAPITAL|Ventures|VENTURES|Financial Group|FINANCIAL GROUP|GROUP|Depository|DEPOSITORY|Bank|BANK|CORP|Corp)(?:[ \t]+(?:North|South|East|West|Central|Main|Plaza|Branch|NORTH|SOUTH|EAST|WEST|CENTRAL))?)\b/g;
   while ((match = facilityRegex.exec(text)) !== null) {
     const matchedText = match[0];
     if (!NON_ENTITY_VOCABULARY.has(matchedText) && matchedText.length >= 4) {

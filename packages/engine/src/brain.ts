@@ -443,7 +443,7 @@ export class BrainOrchestrator {
             start: match.index,
             end: match.index + text.length
           });
-        } else if (!NON_ENTITY_VOCABULARY.has(text) && !/\b(?:Description|Interval|Value|Blood|Panel|Services|Agreement|Notice|Impression|Record|System|North|South|East|West|Glucose|Normal|Flag)\b/i.test(text)) {
+        } else if (!NON_ENTITY_VOCABULARY.has(text) && !/\b(?:Description|Interval|Value|Blood|Panel|Services|Agreement|Notice|Impression|Record|System|North|South|East|West|Glucose|Normal|Flag|Operation|Project|Titan|Deployment|Summary|Contacts|Architecture|Memorandum)\b/i.test(text)) {
           modelSpans.push({
             text,
             type: 'PERSON',
