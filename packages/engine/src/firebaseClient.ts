@@ -8,17 +8,7 @@
  * 4. Cloud Firestore (Immutable receipt metadata ledger adhering to firestore.rules whitelist)
  */
 
-// Optional dynamic imports for Firebase
-let initializeApp: any = null;
-let getApps: any = () => [];
-
-try {
-  const fbApp = await import('firebase/app');
-  initializeApp = fbApp.initializeApp;
-  getApps = fbApp.getApps;
-} catch {
-  // Evaluation environment fallback
-}
+import { initializeApp, getApps } from 'firebase/app';
 
 import type { FirestoreReceiptMetadata, RemoteConfigPolicy } from './types.ts';
 import { DEFAULT_REMOTE_CONFIG } from './policy.ts';

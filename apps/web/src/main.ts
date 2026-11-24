@@ -105,14 +105,7 @@ class VeilApp {
   };
 
   public async init() {
-    this.brainStatus = await brain.checkDiagnostics();
-
-    // Warm up the on-device session at page load to eliminate cold-start latency
-    if (this.brainStatus?.onDeviceStatus === 'available') {
-      brain.warmup().catch((err: any) => console.warn('Warmup catch:', err));
-    }
-
-    // Load saved receipts from local storage
+    // 1. Load saved receipts from local storage
     try {
       const saved = localStorage.getItem('veil_receipt_history');
       if (saved) {
@@ -120,8 +113,22 @@ class VeilApp {
       }
     } catch {}
 
+    // 2. Render UI immediately with default case file so page is NEVER blank
     this.loadCaseFile(0);
     this.bindEvents();
+    this.render();
+
+    // 3. Load diagnostics & warmup asynchronously in background
+    try {
+      this.brainStatus = await brain.checkDiagnostics();
+      if (this.brainStatus?.onDeviceStatus === 'available') {
+        brain.warmup().catch((err: any) => console.warn('Warmup catch:', err));
+      }
+    } catch (diagErr) {
+      console.warn('Diagnostics error:', diagErr);
+    }
+
+    // 4. Update rendered state with live diagnostics (e.g. Vault badge)
     this.render();
   }
 
@@ -1828,7 +1835,15 @@ Notice: Insurance claim pending authorization with BCBS.`;
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+function startApp() {
   const app = new VeilApp();
   app.init();
-});
+}
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startApp);
+  } else {
+    startApp();
+  }
+}

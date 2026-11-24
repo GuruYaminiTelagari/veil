@@ -5,38 +5,15 @@
  * ARCHITECTURAL RULE 3: Cloud calls strictly require a branded AuditedPayload.
  */
 
-// Optional imports for Firebase AI Logic
-let initializeApp: any = null;
-let getApps: any = () => [];
-let getAI: any = null;
-let getGenerativeModel: any = null;
-let GoogleAIBackend: any = null;
-let InferenceMode: any = {
+import { initializeApp, getApps } from 'firebase/app';
+import { getAI, getGenerativeModel, GoogleAIBackend } from 'firebase/ai';
+
+const InferenceMode: Record<string, string> = {
   ONLY_ON_DEVICE: 'ONLY_ON_DEVICE',
   PREFER_IN_CLOUD: 'PREFER_IN_CLOUD',
   PREFER_ON_DEVICE: 'PREFER_ON_DEVICE',
   ONLY_IN_CLOUD: 'ONLY_IN_CLOUD'
 };
-
-try {
-  const firebaseApp = await import('firebase/app');
-  initializeApp = firebaseApp.initializeApp;
-  getApps = firebaseApp.getApps;
-} catch {
-  // Graceful fallback in environments before npm install
-}
-
-try {
-  const firebaseAI = await import('firebase/ai');
-  getAI = firebaseAI.getAI;
-  getGenerativeModel = firebaseAI.getGenerativeModel;
-  GoogleAIBackend = firebaseAI.GoogleAIBackend;
-  if ((firebaseAI as any).InferenceMode) {
-    InferenceMode = (firebaseAI as any).InferenceMode;
-  }
-} catch {
-  // Graceful fallback in environments before npm install
-}
 
 import type { AuditedPayload, SensitiveSpan, OnDeviceModelStatus, BrainStatus, AuditFlaggedItem } from './types.ts';
 import { scanWithRules, NON_ENTITY_VOCABULARY } from './rulesScanner.ts';
@@ -325,7 +302,7 @@ export class BrainOrchestrator {
           this.aiInstance = getAI(this.app, { backend: new GoogleAIBackend() });
 
           // 1. Scanner: Strictly ONLY_ON_DEVICE
-          this.scannerModel = getGenerativeModel(this.aiInstance, {
+          this.scannerModel = (getGenerativeModel as any)(this.aiInstance, {
             model: CLOUD_GEMINI_MODEL,
             mode: InferenceMode.ONLY_ON_DEVICE,
             generationConfig: {
@@ -334,13 +311,13 @@ export class BrainOrchestrator {
           });
 
           // 2. Oracle: PREFER_IN_CLOUD with current Gemini model
-          this.oracleModel = getGenerativeModel(this.aiInstance, {
+          this.oracleModel = (getGenerativeModel as any)(this.aiInstance, {
             model: CLOUD_GEMINI_MODEL,
             mode: InferenceMode.PREFER_IN_CLOUD
           });
 
           // 3. Small Brain: ONLY_ON_DEVICE for offline execution
-          this.smallBrainModel = getGenerativeModel(this.aiInstance, {
+          this.smallBrainModel = (getGenerativeModel as any)(this.aiInstance, {
             model: CLOUD_GEMINI_MODEL,
             mode: InferenceMode.ONLY_ON_DEVICE
           });
