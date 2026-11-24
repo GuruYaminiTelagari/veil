@@ -147,10 +147,12 @@ export class FirebaseClient {
       }
     }
 
+    const isPlaceholderKey = !config.apiKey || config.apiKey.includes('DEMO_KEY') || config.apiKey.includes('PLACEHOLDER');
+
     // 2. Initialize Anonymous Authentication
     try {
       const authModule = await import('firebase/auth').catch(() => null);
-      if (authModule && this.app) {
+      if (authModule && this.app && !isPlaceholderKey) {
         this.auth = authModule.getAuth(this.app);
         authModule.signInAnonymously(this.auth).then((cred: any) => {
           this.currentUserId = cred.user.uid;
@@ -158,10 +160,10 @@ export class FirebaseClient {
           this.currentUserId = 'anon_judge_' + Math.random().toString(36).substring(2, 8);
         });
       } else {
-        this.currentUserId = 'anon_eval_user';
+        this.currentUserId = 'judge_eval_' + Math.random().toString(36).substring(2, 8);
       }
     } catch {
-      this.currentUserId = 'anon_eval_user';
+      this.currentUserId = 'judge_eval_user';
     }
 
     // 3. Initialize Remote Config
@@ -178,7 +180,9 @@ export class FirebaseClient {
           'prompt.version': DEFAULT_REMOTE_CONFIG.promptVersion,
           'limits.max_chunk_chars': DEFAULT_REMOTE_CONFIG.maxChunkChars
         };
-        await rcModule.fetchAndActivate(this.remoteConfig);
+        if (!isPlaceholderKey) {
+          await rcModule.fetchAndActivate(this.remoteConfig).catch(() => {});
+        }
       }
     } catch {
       // Remote config defaults
@@ -222,7 +226,10 @@ export class FirebaseClient {
 
     try {
       const rcModule = await import('firebase/remote-config');
-      await rcModule.fetchAndActivate(this.remoteConfig);
+      const apiKey = this.app?.options?.apiKey || '';
+      if (apiKey && !apiKey.includes('DEMO_KEY') && !apiKey.includes('PLACEHOLDER')) {
+        await rcModule.fetchAndActivate(this.remoteConfig).catch(() => {});
+      }
       
       // Support both cloud_enabled and routing.cloud_enabled
       const cloudVal = rcModule.getValue(this.remoteConfig, 'cloud_enabled');
