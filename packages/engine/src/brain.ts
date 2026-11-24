@@ -640,13 +640,13 @@ export class BrainOrchestrator {
         // Surface the exact error if the cloud call fails (quota, App Check, model name)
         let formattedError = '';
         if (errMsg.toLowerCase().includes('app check') || errMsg.toLowerCase().includes('appcheck') || errMsg.includes('401') || errMsg.includes('403')) {
-          formattedError = `### ⚠️ Firebase App Check Verification Failed\n\n**Error:** \`${errMsg}\`\n\nJudges: To register your debug token or enable App Check, please refer to [docs/JUDGES.md](docs/JUDGES.md) or paste your debug token in the **⚖️ Judge Diagnostics** drawer.`;
+          formattedError = `### ⚠️ Firebase App Check Verification Failed\n\n**Error:** \`${errMsg}\`\n\nJudges: To register your debug token or enable App Check, please paste your debug token in the **⚖️ Judge Diagnostics** drawer.`;
         } else if (errMsg.includes('429') || errMsg.toLowerCase().includes('quota') || errMsg.includes('RESOURCE_EXHAUSTED')) {
           formattedError = `### ⚠️ Firebase AI Logic Quota Exceeded\n\n**Error:** \`429 RESOURCE_EXHAUSTED - ${errMsg}\`\n\nThe Google AI / Vertex AI quota has been exceeded for this project. Please retry shortly or check Firebase billing.`;
         } else if (errMsg.includes('404') || errMsg.toLowerCase().includes('not found') || errMsg.toLowerCase().includes('model')) {
           formattedError = `### ⚠️ Model Name Error\n\n**Configured Model:** \`${CLOUD_GEMINI_MODEL}\`\n**Error:** \`${errMsg}\`\n\nPlease confirm that \`${CLOUD_GEMINI_MODEL}\` is enabled in your Google Cloud / Firebase console.`;
         } else {
-          formattedError = `### ⚠️ Cloud Reasoning Error\n\n**Error:** \`${errMsg}\`\n\nPlease check browser network console or see [docs/JUDGES.md](docs/JUDGES.md) for diagnostics.`;
+          formattedError = `### ⚠️ Cloud Reasoning Error\n\n**Error:** \`${errMsg}\`\n\nPlease check browser network console or inspect the **⚖️ Judge Diagnostics** drawer.`;
         }
 
         if (onChunk) onChunk(formattedError);

@@ -36,7 +36,7 @@ Every day, individuals and employees hold sensitive documents they want AI to an
 
 ## 🧠 How Firebase AI Logic is Used
 
-All interaction with Firebase AI Logic is strictly centralized in [packages/engine/src/brain.ts](file:///Users/guruyaminitelagari/.gemini/antigravity/scratch/veil/packages/engine/src/brain.ts), the sole file permitted to import and invoke `firebase/ai`.
+All interaction with Firebase AI Logic is strictly centralized in [packages/engine/src/brain.ts](packages/engine/src/brain.ts), the sole file permitted to import and invoke `firebase/ai`.
 
 | Pipeline Step | Target & Model | Inference Mode | Why This Mode Was Chosen |
 |---|---|---|---|
@@ -51,8 +51,8 @@ All interaction with Firebase AI Logic is strictly centralized in [packages/engi
 ## ☁️ Other Firebase Products Used
 
 1. **Firebase App Check:** Protects cloud AI and backend resources from abuse. Uses reCAPTCHA v3 in production and supports judge debug tokens stored in `localStorage` and passed to `self.FIREBASE_APPCHECK_DEBUG_TOKEN` on startup.
-2. **Firebase Remote Config:** Dynamically manages runtime execution policies ([remoteconfig.template.json](file:///Users/guruyaminitelagari/.gemini/antigravity/scratch/veil/firebase/remoteconfig.template.json)) including the emergency `cloud_enabled` kill switch, complexity thresholds, and prompt versioning.
-3. **Cloud Firestore:** Serves as an immutable Border Clearance Receipt ledger under `users/{uid}/receipts/{id}`. Governed by strict whitelist rules in [firestore.rules](file:///Users/guruyaminitelagari/.gemini/antigravity/scratch/veil/firebase/firestore.rules) ensuring only non-sensitive audit metadata (byte counts, durations, outcome) can be written.
+2. **Firebase Remote Config:** Dynamically manages runtime execution policies ([remoteconfig.template.json](firebase/remoteconfig.template.json)) including the emergency `cloud_enabled` kill switch, complexity thresholds, and prompt versioning.
+3. **Cloud Firestore:** Serves as an immutable Border Clearance Receipt ledger under `users/{uid}/receipts/{id}`. Governed by strict whitelist rules in [firestore.rules](firebase/firestore.rules) ensuring only non-sensitive audit metadata (byte counts, durations, outcome) can be written.
 4. **Firebase Authentication:** Issues anonymous credentials (`signInAnonymously`) to isolate receipt ledgers per user session without requesting personal sign-in data.
 5. **Firebase Hosting:** Delivers the single-page application with custom caching headers, security policies, and Chrome Origin Trial support for on-device Prompt API execution.
 

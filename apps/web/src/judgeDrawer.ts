@@ -87,7 +87,7 @@ export function renderJudgeDrawer(
           status.appCheckError
             ? `<div class="p-2 bg-rose-950/70 border border-rose-800/80 rounded text-[10px] text-rose-300 leading-normal space-y-1">
                 <div><b>App Check Error:</b> ${status.appCheckError}</div>
-                <div>See <a href="docs/JUDGES.md" target="_blank" class="underline text-amber-300 hover:text-amber-200">docs/JUDGES.md</a> for step-by-step token registration instructions.</div>
+                <div>Register your debug token in Firebase Console under App Check &gt; Apps &gt; Manage Debug Tokens.</div>
               </div>`
             : ''
         }

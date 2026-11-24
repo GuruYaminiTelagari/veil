@@ -21,6 +21,8 @@ apps/web/.env.local
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+firebase-debug.log*
+*.log
 
 # OS and Editor
 .DS_Store
@@ -31,3 +33,8 @@ yarn-error.log*
 *.sw?
 .idea/
 .vscode/
+
+# Local documentation & internal notes (Never push to remote repository)
+docs/
+AGENTS.md
+bench/
