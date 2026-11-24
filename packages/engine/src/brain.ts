@@ -765,13 +765,54 @@ Once the cloud response arrives back on your device, the local deterministic uns
         lowerQ.includes('bank') ||
         lowerQ.includes('account')
       ) {
+        // Extract the exact codenames used in the sanitized outbound document
+        const sText = payload.sanitizedText;
+        const budgetMatch = sText.match(/capital expenditure for FY2025 is\s+([A-Z]+_\d+)/i) || sText.match(/\b(AMOUNT_\d+)\b/);
+        const budgetToken = budgetMatch ? budgetMatch[1] : 'AMOUNT_1';
+
+        const escrowMatch = sText.match(/held in escrow at\s+([A-Z]+_[A-Z0-9]+)/i);
+        const escrowToken = escrowMatch ? escrowMatch[1] : 'ORG_B';
+
+        const acctMatch = sText.match(/Account #?([A-Z0-9_-]+)/i);
+        const acctToken = acctMatch ? acctMatch[1] : 'ID_1';
+
+        const routingMatch = sText.match(/Routing #?([A-Z0-9_-]+)/i);
+        const routingToken = routingMatch ? routingMatch[1] : 'ID_2';
+
+        const authMatch = sText.match(/authorization from (?:[A-Za-z\s]+)?([A-Z]+_[A-Z0-9]+)/i);
+        const authToken = authMatch ? authMatch[1] : 'PERSON_C';
+
+        const vendorMatch = sText.match(/vendor:\s*(?:[A-Za-z.,\s]+)?([A-Z]+_[A-Z0-9]+)/i);
+        const vendorToken = vendorMatch ? vendorMatch[1] : 'PERSON_F';
+
+        const vendorOrgMatch = sText.match(/Architect at\s*([A-Z]+_[A-Z0-9]+)/i);
+        const vendorOrgToken = vendorOrgMatch ? vendorOrgMatch[1] : 'ORG_C';
+
+        const emailMatch = sText.match(/Direct contact:\s*([A-Z]+_[A-Z0-9]+)/i);
+        const emailToken = emailMatch ? emailMatch[1] : 'EMAIL_2';
+
+        const phoneMatch = sText.match(/Emergency Phone:\s*([A-Z]+_[A-Z0-9]+)/i);
+        const phoneToken = phoneMatch ? phoneMatch[1] : 'PHONE_1';
+
+        const secLeadMatch = sText.match(/Secondary compute cluster lead:\s*([A-Z]+_[A-Z0-9]+)/i);
+        const secLeadToken = secLeadMatch ? secLeadMatch[1] : 'PERSON_H';
+
+        const secEmailMatch = sText.match(/\(([A-Z]+_[A-Z0-9]+)\)/i);
+        const secEmailToken = secEmailMatch ? secEmailMatch[1] : 'EMAIL_3';
+
+        const rolloutMatch = sText.match(/scheduled for\s*([A-Z]+_[A-Z0-9]+)/i);
+        const rolloutToken = rolloutMatch ? rolloutMatch[1] : 'DATE_2';
+
+        const addrMatch = sText.match(/facilities located at\s*([A-Z]+_[A-Z0-9]+)/i);
+        const addrToken = addrMatch ? addrMatch[1] : 'ADDRESS_1';
+
         return `### Document Q&A Findings
 
 Based strictly on the provided text:
 
-- **FY2025 Capital Expenditure & Escrow**: The total capital expenditure allocated for FY2025 is **AMOUNT_1**, held in escrow at **ORG_B** under account **ID_1** (Routing **ID_2**). Disbursements exceeding **AMOUNT_2** require authorization from **PERSON_C**.
-- **Key Vendor & Technical Contact**: The primary hardware acceleration vendor is **PERSON_D**, Senior Systems Architect at **ORG_C**. Direct contact is **EMAIL_2** and emergency phone **PHONE_1**. The secondary compute cluster lead is **PERSON_E** (**EMAIL_3**).
-- **Milestone & Facility**: Target commercial rollout date is scheduled for **DATE_2**, with primary physical clearance at **ADDRESS_1**.`;
+- **FY2025 Capital Expenditure & Escrow**: The total capital expenditure allocated for FY2025 is **${budgetToken}**, held in escrow at **${escrowToken}** under account **${acctToken}** (Routing **${routingToken}**). Disbursements exceeding **AMOUNT_2** require authorization from **${authToken}**.
+- **Key Vendor & Technical Contact**: The primary hardware acceleration vendor is **${vendorToken}**, Senior Systems Architect at **${vendorOrgToken}**. Direct contact is **${emailToken}** and emergency phone **${phoneToken}**. The secondary compute cluster lead is **${secLeadToken}** (**${secEmailToken}**).
+- **Milestone & Facility**: Target commercial rollout date is scheduled for **${rolloutToken}**, with primary physical clearance at **${addrToken}**.`;
       }
 
       // Check if question asks for information not present in the document
