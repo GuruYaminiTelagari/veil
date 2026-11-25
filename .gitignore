@@ -34,7 +34,6 @@ firebase-debug.log*
 .idea/
 .vscode/
 
-# Local documentation & internal notes (Never push to remote repository)
-docs/
+# Local documentation & internal notes
 AGENTS.md
 bench/
