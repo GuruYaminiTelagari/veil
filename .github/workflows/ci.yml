@@ -19,9 +19,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
 
-      - name: Run 6 Property-Based Privacy Verifications
-        run: node --test --experimental-strip-types packages/engine/test/property_runner.ts
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Property-Based Privacy Verifications
+        run: npm test
 
       - name: Run 120-Document Leak Benchmark
-        run: node --experimental-strip-types packages/engine/bench/runBench.ts
+        run: npm run bench
+
+      - name: Verify Build
+        run: npm run build
