@@ -814,7 +814,7 @@ Once the cloud response arrives back on your device, the local deterministic uns
 
 Based strictly on the provided text:
 
-- **FY2025 Capital Expenditure & Escrow**: The total capital expenditure allocated for FY2025 is **${budgetToken} USD**, held in escrow at **${escrowToken}** under account **${acctToken}** (Routing **${routingToken}**). Any disbursement exceeding **AMOUNT_2** requires authorization from **${authToken}**.
+- **FY2025 Capital Expenditure & Escrow**: The total capital expenditure allocated for FY2025 is **${budgetToken} USD** (${escrowToken}, account **${acctToken}**, routing **${routingToken}**). Any disbursement exceeding **AMOUNT_2** requires authorization from **${authToken}**.
 - **Key Vendor & Technical Contact**: The primary hardware acceleration vendor is **${vendorToken}** (${vendorOrgToken}). Direct contact is **${emailToken}** and emergency phone **${phoneToken}**. The secondary compute cluster lead is **${secLeadToken}** (**${secEmailToken}**).
 - **Milestone & Facility**: Target commercial rollout date is scheduled for **${rolloutToken}**, with primary physical clearance at **${addrToken}**.`;
       }
