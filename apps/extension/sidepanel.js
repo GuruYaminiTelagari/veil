@@ -152,7 +152,7 @@ Context examined for relevant entities. All relationships preserved.
       unsealed = unsealed.split(code).join(orig);
     }
 
-    answerEl.innerHTML = `<span class="text-emerald-400 font-bold">✓ UNSEALED LOCALLY</span>\n\n${unsealed}\n\n<div class="mt-2 text-[10px] text-gray-400 border-t border-gray-700 pt-1">Border Receipt: 100% Secrets Stayed Home.</div>`;
+    answerEl.innerHTML = `<span class="text-emerald-400 font-bold">✓ UNSEALED LOCALLY</span>\n\n${unsealed}\n\n<div class="mt-2 text-[10px] text-gray-400 border-t border-gray-700 pt-1">Border Receipt: Masked secrets remained on-device.</div>`;
   }
 }
 

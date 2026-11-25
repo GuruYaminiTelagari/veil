@@ -193,7 +193,7 @@ class VeilApp {
     this.isScanning = true;
 
     // 1. Run deterministic rules scan SYNCHRONOUSLY first!
-    // This takes < 1ms, immediately discovers 100% of standard PII,
+    // This takes < 1ms, immediately discovers standard PII patterns,
     // populates the Vault, computes the maskedText, and sets currentAudit.
     // The user NEVER sees an empty screen, 0 secrets, or a broken gate.
     const ruleSpans = scanWithRules(this.currentRawText);
@@ -521,7 +521,15 @@ class VeilApp {
   }
 
   private handleFileUpload(file: File) {
-    const isImage = file.type.startsWith('image/');
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const isImage = file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
+    const isText = file.type.startsWith('text/') || ['txt', 'json', 'md', 'csv', 'log', 'xml', 'html', 'js', 'ts', 'yaml', 'yml'].includes(ext);
+    const isUnsupportedBinary = ['zip', 'exe', 'bin', 'tar', 'gz', 'dmg', 'iso', 'apk', 'rar', '7z', 'pdf', 'docx'].includes(ext);
+
+    if (isUnsupportedBinary || (!isImage && !isText && file.type && !file.type.includes('text'))) {
+      this.showToast(`Unsupported file format (${ext ? '.' + ext : 'binary'}). Please select a text document (.txt, .json, .md) or screenshot.`, 'warning');
+      return;
+    }
 
     if (isImage) {
       // Multimodal on-device screenshot simulation
@@ -543,6 +551,9 @@ Notice: Insurance claim pending authorization with BCBS.`;
         this.checkDocumentMismatch();
         this.runOnDeviceScan();
       }
+    };
+    reader.onerror = () => {
+      this.showToast('Failed to read file. Please provide a UTF-8 text document or screenshot.', 'error');
     };
     reader.readAsText(file);
   }
@@ -1048,7 +1059,9 @@ Notice: Insurance claim pending authorization with BCBS.`;
                         ? 'ONLY_ON_DEVICE (Gemini Nano)'
                         : (this.brainStatus?.onDeviceStatus === 'downloading'
                             ? `Model downloading ${this.brainStatus?.downloadProgress || 0}%`
-                            : 'Rules scan (Nano unavailable)')
+                            : (this.brainStatus?.onDeviceStatus === 'unsupported-browser'
+                                ? 'Rules scan (Desktop Chrome needed for Nano)'
+                                : 'Rules scan (Nano unavailable)'))
                     }
                   </span>
                 </div>

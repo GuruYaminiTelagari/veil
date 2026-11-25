@@ -33,7 +33,7 @@ export function renderBrainMeterSVG(onDevicePct: number): string {
       
       <!-- Percentage Text -->
       <text x="${cx}" y="${cy + 22}" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="12" font-weight="bold" fill="#F4EFE6">
-        ${clamped}% LOCAL
+        ${clamped}% ON-DEVICE
       </text>
     </svg>
   `;
