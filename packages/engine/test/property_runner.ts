@@ -852,4 +852,16 @@ Funds are held in escrow at Silicon Valley Depository under Account #4892-1084-2
   assert.ok(!res.text.includes('not mentioned in the text'), "'summarize' must never return 'not mentioned in the text'");
   assert.ok(res.text.includes('Document Q&A Findings'), "Must return Document Q&A Findings");
   assert.ok(res.text.includes('Operation Titan') || res.text.includes('FY2025'), "Must synthesize document findings");
+
+  // External query test: "what is the capital of france" must return 'not mentioned in the text'
+  const externalDoc = titanDoc.replace('Question: summarize', 'Question: what is the capital of france');
+  const extVault = new LocalVault();
+  const extSpans = deduplicateAndMergeSpans(scanWithRules(externalDoc), externalDoc);
+  const extMasked = maskText(externalDoc, extSpans, extVault, 'Strict');
+  const extAudit = auditOutboundPayload(extMasked.maskedText, 'Ask anything', extVault);
+  const extApproved = new Set(extAudit.itemsNeedingReview.map(i => i.token));
+  const extAuditedPayload = sealAndAuthorizePayload(extMasked.maskedText, 'Ask anything', extVault, extApproved);
+
+  const extRes = await brain.callOracle(extAuditedPayload);
+  assert.ok(extRes.text.includes('not mentioned in the text'), "'what is the capital of france' must be flagged as not mentioned in the text");
 });

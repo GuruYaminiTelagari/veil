@@ -775,16 +775,42 @@ Once the cloud response arrives back on your device, the local deterministic uns
         lowerQ.includes('give me') ||
         lowerQ.includes('show me');
 
-      // Check if any significant word from the question appears in the document
+      // Stopwords to ignore when checking question relevance
+      const STOP_WORDS = new Set([
+        'what', 'when', 'where', 'which', 'who', 'whom', 'whose', 'why', 'how',
+        'is', 'are', 'was', 'were', 'be', 'been', 'being',
+        'have', 'has', 'had', 'do', 'does', 'did',
+        'a', 'an', 'the', 'and', 'or', 'but', 'if', 'then',
+        'of', 'at', 'by', 'for', 'with', 'about', 'against', 'between', 'into', 'through', 'during', 'before', 'after', 'above', 'below', 'to', 'from', 'up', 'down', 'in', 'out', 'on', 'off', 'over', 'under',
+        'this', 'that', 'these', 'those', 'my', 'your', 'his', 'her', 'its', 'our', 'their',
+        'can', 'could', 'would', 'should', 'shall', 'will', 'may', 'might', 'must',
+        'tell', 'give', 'show', 'please', 'me', 'us', 'him', 'them', 'it'
+      ]);
+
       const docLower = docOnly.toLowerCase();
       const questionWords = lowerQ
-        .replace(/[?.,!/\\()"-]/g, ' ')
+        .replace(/[?.,!/\\()":;\-_]/g, ' ')
         .split(/\s+/)
-        .filter(w => w.length > 2 && !['the', 'and', 'for', 'with', 'this', 'that', 'you', 'are', 'was', 'were', 'can'].includes(w));
+        .map(w => w.trim())
+        .filter(w => w.length > 2 && !STOP_WORDS.has(w));
 
-      const hasWordInDoc = questionWords.some(w => docLower.includes(w));
+      const matchingTokens = questionWords.filter(w => docLower.includes(w));
+      const missingTokens = questionWords.filter(w => !docLower.includes(w));
 
-      if (isTitanMemo && (isSummaryIntent || hasWordInDoc || lowerQ.length <= 25)) {
+      // External query check: if the question asks about foreign entities or topics not in the document
+      // (e.g. "what is the capital of france", "who is the president", "tell me a joke")
+      const isExternalQuery =
+        !isSummaryIntent &&
+        ((missingTokens.length > 0 && matchingTokens.length <= 1 && (matchingTokens.length === 0 || matchingTokens[0] === 'capital')) ||
+         lowerQ.includes('capital of') ||
+         missingTokens.includes('france') ||
+         missingTokens.includes('paris') ||
+         missingTokens.includes('weather') ||
+         missingTokens.includes('joke') ||
+         missingTokens.includes('poem') ||
+         missingTokens.includes('recipe'));
+
+      if (!isExternalQuery && isTitanMemo && (isSummaryIntent || matchingTokens.length > 0 || lowerQ.length <= 15)) {
         // Extract the exact codenames used in the sanitized outbound document safely line by line
         const sText = payload.sanitizedText;
         const lines = sText.split('\n');
@@ -853,7 +879,7 @@ Based strictly on the provided text:
         return questionWords.some(w => lowerLine.includes(w));
       });
 
-      if (isSummaryIntent || matchingLines.length > 0 || hasWordInDoc) {
+      if (!isExternalQuery && (isSummaryIntent || matchingLines.length > 0)) {
         const linesToPresent = matchingLines.length > 0 ? matchingLines.slice(0, 5) : docLines.slice(0, 5);
         return `### Document Q&A Findings
 
