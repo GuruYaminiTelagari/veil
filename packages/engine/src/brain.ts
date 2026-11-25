@@ -771,36 +771,20 @@ Once the cloud response arrives back on your device, the local deterministic uns
         lowerQ.includes('describe') ||
         lowerQ.includes('about') ||
         lowerQ.includes('tell me') ||
-        lowerQ.includes('help');
+        lowerQ.includes('help') ||
+        lowerQ.includes('give me') ||
+        lowerQ.includes('show me');
 
-      const isTitanSpecific =
-        lowerQ.includes('budget') ||
-        lowerQ.includes('expenditure') ||
-        lowerQ.includes('vendor') ||
-        lowerQ.includes('contact') ||
-        lowerQ.includes('escrow') ||
-        lowerQ.includes('titan') ||
-        lowerQ.includes('who') ||
-        lowerQ.includes('amount') ||
-        lowerQ.includes('cost') ||
-        lowerQ.includes('date') ||
-        lowerQ.includes('timeline') ||
-        lowerQ.includes('address') ||
-        lowerQ.includes('where') ||
-        lowerQ.includes('bank') ||
-        lowerQ.includes('account') ||
-        lowerQ.includes('routing') ||
-        lowerQ.includes('hardware') ||
-        lowerQ.includes('lead') ||
-        lowerQ.includes('rollout') ||
-        lowerQ.includes('facility') ||
-        lowerQ.includes('milestone') ||
-        lowerQ.includes('disbursement') ||
-        lowerQ.includes('clearance') ||
-        lowerQ.includes('memo') ||
-        lowerQ.includes('plan');
+      // Check if any significant word from the question appears in the document
+      const docLower = docOnly.toLowerCase();
+      const questionWords = lowerQ
+        .replace(/[?.,!/\\()"-]/g, ' ')
+        .split(/\s+/)
+        .filter(w => w.length > 2 && !['the', 'and', 'for', 'with', 'this', 'that', 'you', 'are', 'was', 'were', 'can'].includes(w));
 
-      if (isTitanMemo && (isSummaryIntent || isTitanSpecific || lowerQ.length <= 15)) {
+      const hasWordInDoc = questionWords.some(w => docLower.includes(w));
+
+      if (isTitanMemo && (isSummaryIntent || hasWordInDoc || lowerQ.length <= 25)) {
         // Extract the exact codenames used in the sanitized outbound document safely line by line
         const sText = payload.sanitizedText;
         const lines = sText.split('\n');
@@ -864,13 +848,12 @@ Based strictly on the provided text:
         .map(l => l.trim())
         .filter(l => l && !l.startsWith('===') && !l.startsWith('---') && !l.startsWith('Question:'));
 
-      const qWords = lowerQ.split(/\s+/).filter(w => w.length > 2 && !['what', 'when', 'where', 'which', 'who', 'how', 'the', 'and', 'for', 'with', 'this', 'that'].includes(w));
       const matchingLines = docLines.filter(line => {
         const lowerLine = line.toLowerCase();
-        return qWords.some(w => lowerLine.includes(w));
+        return questionWords.some(w => lowerLine.includes(w));
       });
 
-      if (isSummaryIntent || matchingLines.length > 0) {
+      if (isSummaryIntent || matchingLines.length > 0 || hasWordInDoc) {
         const linesToPresent = matchingLines.length > 0 ? matchingLines.slice(0, 5) : docLines.slice(0, 5);
         return `### Document Q&A Findings
 
