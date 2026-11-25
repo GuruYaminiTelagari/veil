@@ -64,9 +64,9 @@ export class FirebaseClient {
 
     const config = customConfig || {
       apiKey: env.VITE_FIREBASE_API_KEY || 'AIzaSy_PLACEHOLDER_DEMO_KEY',
-      authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'veil-hybrid-ai.firebaseapp.com',
-      projectId: env.VITE_FIREBASE_PROJECT_ID || 'veil-hybrid-ai',
-      storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'veil-hybrid-ai.appspot.com',
+      authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'veil-2026.firebaseapp.com',
+      projectId: env.VITE_FIREBASE_PROJECT_ID || 'veil-2026',
+      storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'veil-2026.appspot.com',
       messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '1029384756',
       appId: env.VITE_FIREBASE_APP_ID || '1:1029384756:web:83921049281029'
     };

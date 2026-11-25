@@ -290,8 +290,8 @@ export class BrainOrchestrator {
         const env = (typeof import.meta !== 'undefined' && (import.meta as any).env) || {};
         this.app = initializeApp(firebaseConfig || {
           apiKey: env.VITE_FIREBASE_API_KEY || 'AIzaSy_MOCK_VAL_FOR_LOCAL_JUDGE_EVAL',
-          authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'veil-hybrid-ai.firebaseapp.com',
-          projectId: env.VITE_FIREBASE_PROJECT_ID || 'veil-hybrid-ai',
+          authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'veil-2026.firebaseapp.com',
+          projectId: env.VITE_FIREBASE_PROJECT_ID || 'veil-2026',
           appId: env.VITE_FIREBASE_APP_ID || '1:123456789:web:abcdef'
         });
       }
