@@ -765,46 +765,49 @@ Once the cloud response arrives back on your device, the local deterministic uns
         lowerQ.includes('bank') ||
         lowerQ.includes('account')
       ) {
-        // Extract the exact codenames used in the sanitized outbound document
+        // Extract the exact codenames used in the sanitized outbound document safely line by line
         const sText = payload.sanitizedText;
-        const budgetMatch = sText.match(/capital expenditure for FY2025 is\s+([A-Z]+_\d+)/i) || sText.match(/\b(AMOUNT_\d+)\b/);
-        const budgetToken = budgetMatch ? budgetMatch[1] : 'AMOUNT_1';
+        const lines = sText.split('\n');
 
-        const escrowMatch = sText.match(/held in escrow at\s+([A-Z]+_[A-Z0-9]+)/i);
-        const escrowToken = escrowMatch ? escrowMatch[1] : 'ORG_B';
+        // 1. Budget token: word right after "FY2025 is "
+        const budgetToken = (sText.match(/expenditure for FY2025 is\s+([A-Z]+_\d+)/i) || [])[1] || 'AMOUNT_1';
 
-        const acctMatch = sText.match(/Account #?([A-Z0-9_-]+)/i);
-        const acctToken = acctMatch ? acctMatch[1] : 'ID_1';
+        // 2. Escrow bank: token after "escrow at "
+        const escrowToken = (sText.match(/escrow at\s+([A-Z]+_[A-Z0-9]+)/i) || [])[1] || 'ORG_B';
 
-        const routingMatch = sText.match(/Routing #?([A-Z0-9_-]+)/i);
-        const routingToken = routingMatch ? routingMatch[1] : 'ID_2';
+        // 3. Account ID: token after "Account #"
+        const acctToken = (sText.match(/Account\s*#?([A-Z0-9_-]+)/i) || [])[1] || 'ID_1';
 
-        const authMatch = sText.match(/authorization from (?:[A-Za-z\s]+)?([A-Z]+_[A-Z0-9]+)/i);
-        const authToken = authMatch ? authMatch[1] : 'PERSON_C';
+        // 4. Routing ID: token after "Routing #"
+        const routingToken = (sText.match(/Routing\s*#?([A-Z0-9_-]+)/i) || [])[1] || 'ID_2';
 
-        const vendorMatch = sText.match(/vendor:\s*(?:[A-Za-z.,\s]+)?([A-Z]+_[A-Z0-9]+)/i);
-        const vendorToken = vendorMatch ? vendorMatch[1] : 'PERSON_F';
+        // 5. Auth person: the PERSON_ token in the co-signature line
+        const cosigLine = lines.find(l => l.includes('co-signature') || l.includes('disbursement')) || '';
+        const authToken = (cosigLine.match(/\b(PERSON_[A-Z0-9]+)\b/) || [])[1] || 'PERSON_C';
 
-        const vendorOrgMatch = sText.match(/Architect at\s*([A-Z]+_[A-Z0-9]+)/i);
-        const vendorOrgToken = vendorOrgMatch ? vendorOrgMatch[1] : 'ORG_C';
+        // 6. Vendor person: the PERSON_ token right on the vendor line
+        const vendorLine = lines.find(l => l.includes('acceleration vendor:')) || '';
+        const vendorToken = (vendorLine.match(/\b(PERSON_[A-Z0-9]+)\b/) || [])[1] || 'PERSON_D';
 
-        const emailMatch = sText.match(/Direct contact:\s*([A-Z]+_[A-Z0-9]+)/i);
-        const emailToken = emailMatch ? emailMatch[1] : 'EMAIL_2';
+        // 7. Vendor organization: the ORG_ token on the vendor line
+        const vendorOrgToken = (vendorLine.match(/\b(ORG_[A-Z0-9]+)\b/) || [])[1] || 'ORG_C';
 
-        const phoneMatch = sText.match(/Emergency Phone:\s*([A-Z]+_[A-Z0-9]+)/i);
-        const phoneToken = phoneMatch ? phoneMatch[1] : 'PHONE_1';
+        // 8. Contact email & phone: tokens on the Direct contact line
+        const contactLine = lines.find(l => l.includes('Direct contact:')) || '';
+        const emailToken = (contactLine.match(/\b(EMAIL_[A-Z0-9]+)\b/) || [])[1] || 'EMAIL_2';
+        const phoneToken = (contactLine.match(/\b(PHONE_[A-Z0-9]+)\b/) || [])[1] || 'PHONE_1';
 
-        const secLeadMatch = sText.match(/Secondary compute cluster lead:\s*([A-Z]+_[A-Z0-9]+)/i);
-        const secLeadToken = secLeadMatch ? secLeadMatch[1] : 'PERSON_H';
+        // 9. Secondary lead person & email: tokens on the Secondary compute line
+        const secLine = lines.find(l => l.includes('Secondary compute cluster lead:')) || '';
+        const secLeadToken = (secLine.match(/\b(PERSON_[A-Z0-9]+)\b/) || [])[1] || 'PERSON_E';
+        const secEmailToken = (secLine.match(/\b(EMAIL_[A-Z0-9]+)\b/) || [])[1] || 'EMAIL_3';
 
-        const secEmailMatch = sText.match(/\(([A-Z]+_[A-Z0-9]+)\)/i);
-        const secEmailToken = secEmailMatch ? secEmailMatch[1] : 'EMAIL_3';
+        // 10. Rollout date & facility address
+        const rolloutLine = lines.find(l => l.includes('commercial rollout')) || '';
+        const rolloutToken = (rolloutLine.match(/\b(DATE_[A-Z0-9]+)\b/) || [])[1] || 'DATE_2';
 
-        const rolloutMatch = sText.match(/scheduled for\s*([A-Z]+_[A-Z0-9]+)/i);
-        const rolloutToken = rolloutMatch ? rolloutMatch[1] : 'DATE_2';
-
-        const addrMatch = sText.match(/facilities located at\s*([A-Z]+_[A-Z0-9]+)/i);
-        const addrToken = addrMatch ? addrMatch[1] : 'ADDRESS_1';
+        const facilityLine = lines.find(l => l.includes('facilities located at')) || '';
+        const addrToken = (facilityLine.match(/\b(ADDRESS_[A-Z0-9]+)\b/) || [])[1] || 'ADDRESS_1';
 
         return `### Document Q&A Findings
 
