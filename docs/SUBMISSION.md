@@ -60,7 +60,6 @@ Veil bundles 5 realistic synthetic case workflows with invented data:
 3. **Money Letter:** Ingests a delinquent balance notice; shields account numbers and SSN; cloud explains interest calculations and drafts a legal fee dispute.
 4. **Reply Drafter:** Ingests a confidential internal restructuring email; shields CapEx sums and banking wires; cloud drafts a tactful executive reply.
 5. **Ask anything (Free-form Document Q&A):** Allows users to paste or upload any arbitrary document and ask free-form questions; shields both the document and query questions with unified codenames, answering strictly from context without leaking secrets.
-4. **Reply Drafter:** Ingests a confidential internal restructuring email; shields CapEx sums and banking wires; cloud drafts a tactful executive reply.
 
 ---
 
