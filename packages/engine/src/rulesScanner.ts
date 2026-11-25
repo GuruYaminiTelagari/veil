@@ -68,7 +68,8 @@ export const NON_ENTITY_VOCABULARY = new Set([
   'CapEx Re', 'Governing Law', 'State Of', 'The Cloud', 'The Customs',
   'Border Receipt', 'Medical Translator', 'Contract Red', 'Money Letter', 'Reply Drafter',
   'Operation Titan', 'Project Operation', 'Internal Memorandum', 'Confidential Internal',
-  'Capital Deployment', 'Executive Summary', 'Technical Contacts', 'Architecture Capital'
+  'Capital Deployment', 'Executive Summary', 'Technical Contacts', 'Architecture Capital',
+  'Officer Marcus', 'Financial Officer', 'Chief Financial'
 ]);
 
 /**

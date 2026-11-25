@@ -58,7 +58,7 @@ const NON_ENTITY_WORDS = new Set<string>([
   'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
   'Normal', 'High', 'Elevated', 'Borderline', 'Low', 'Critical', 'Abnormal',
   'Description', 'Interval', 'Value', 'Observed', 'Standard', 'Status', 'Record', 'Impression', 'Notice',
-  'Operation', 'Project', 'Titan', 'Plan', 'Internal', 'Memorandum', 'Capital', 'Deployment', 'Summary', 'Contacts', 'Architecture', 'Executive', 'Classification'
+  'Operation', 'Project', 'Titan', 'Plan', 'Internal', 'Memorandum', 'Capital', 'Deployment', 'Summary', 'Contacts', 'Architecture', 'Executive', 'Classification', 'Officer'
 ]);
 
 /**

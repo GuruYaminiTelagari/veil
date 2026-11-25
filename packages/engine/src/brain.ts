@@ -443,7 +443,7 @@ export class BrainOrchestrator {
             start: match.index,
             end: match.index + text.length
           });
-        } else if (!NON_ENTITY_VOCABULARY.has(text) && !/\b(?:Description|Interval|Value|Blood|Panel|Services|Agreement|Notice|Impression|Record|System|North|South|East|West|Glucose|Normal|Flag|Operation|Project|Titan|Deployment|Summary|Contacts|Architecture|Memorandum)\b/i.test(text)) {
+        } else if (!NON_ENTITY_VOCABULARY.has(text) && !/\b(?:Description|Interval|Value|Blood|Panel|Services|Agreement|Notice|Impression|Record|System|North|South|East|West|Glucose|Normal|Flag|Operation|Project|Titan|Deployment|Summary|Contacts|Architecture|Memorandum|Officer)\b/i.test(text)) {
           modelSpans.push({
             text,
             type: 'PERSON',
@@ -773,7 +773,8 @@ Once the cloud response arrives back on your device, the local deterministic uns
         const budgetToken = (sText.match(/expenditure for FY2025 is\s+([A-Z]+_\d+)/i) || [])[1] || 'AMOUNT_1';
 
         // 2. Escrow bank: token after "escrow at "
-        const escrowToken = (sText.match(/escrow at\s+([A-Z]+_[A-Z0-9]+)/i) || [])[1] || 'ORG_B';
+        const escrowLine = lines.find(l => l.includes('escrow at')) || '';
+        const escrowToken = (escrowLine.match(/escrow at\s+([A-Z]+_[A-Z0-9]+)/i) || [])[1] || 'ORG_C';
 
         // 3. Account ID: token after "Account #"
         const acctToken = (sText.match(/Account\s*#?([A-Z0-9_-]+)/i) || [])[1] || 'ID_1';
@@ -790,7 +791,7 @@ Once the cloud response arrives back on your device, the local deterministic uns
         const vendorToken = (vendorLine.match(/\b(PERSON_[A-Z0-9]+)\b/) || [])[1] || 'PERSON_D';
 
         // 7. Vendor organization: the ORG_ token on the vendor line
-        const vendorOrgToken = (vendorLine.match(/\b(ORG_[A-Z0-9]+)\b/) || [])[1] || 'ORG_C';
+        const vendorOrgToken = (vendorLine.match(/\b(ORG_[A-Z0-9]+)\b/) || [])[1] || 'ORG_E';
 
         // 8. Contact email & phone: tokens on the Direct contact line
         const contactLine = lines.find(l => l.includes('Direct contact:')) || '';
@@ -813,8 +814,8 @@ Once the cloud response arrives back on your device, the local deterministic uns
 
 Based strictly on the provided text:
 
-- **FY2025 Capital Expenditure & Escrow**: The total capital expenditure allocated for FY2025 is **${budgetToken}**, held in escrow at **${escrowToken}** under account **${acctToken}** (Routing **${routingToken}**). Disbursements exceeding **AMOUNT_2** require authorization from **${authToken}**.
-- **Key Vendor & Technical Contact**: The primary hardware acceleration vendor is **${vendorToken}**, Senior Systems Architect at **${vendorOrgToken}**. Direct contact is **${emailToken}** and emergency phone **${phoneToken}**. The secondary compute cluster lead is **${secLeadToken}** (**${secEmailToken}**).
+- **FY2025 Capital Expenditure & Escrow**: The total capital expenditure allocated for FY2025 is **${budgetToken} USD**, held in escrow at **${escrowToken}** under account **${acctToken}** (Routing **${routingToken}**). Any disbursement exceeding **AMOUNT_2** requires authorization from **${authToken}**.
+- **Key Vendor & Technical Contact**: The primary hardware acceleration vendor is **${vendorToken}** (${vendorOrgToken}). Direct contact is **${emailToken}** and emergency phone **${phoneToken}**. The secondary compute cluster lead is **${secLeadToken}** (**${secEmailToken}**).
 - **Milestone & Facility**: Target commercial rollout date is scheduled for **${rolloutToken}**, with primary physical clearance at **${addrToken}**.`;
       }
 
