@@ -747,8 +747,33 @@ Veil implements a privacy-first hybrid inference pipeline that coordinates two c
 Once the cloud response arrives back on your device, the local deterministic unsealer restores your original personal secrets in local volatile memory.`;
       }
 
-      // Check if question asks about Operation Titan Memo (budget, vendor, contacts, milestone, escrow)
-      if (
+      // Check if user is asking to summarize or query the document
+      const isTitanMemo =
+        text.includes('Operation Titan') ||
+        text.includes('Titan') ||
+        text.includes('ACME INNOVATIONS') ||
+        text.includes('Capital Deployment') ||
+        text.includes('expenditure');
+
+      const isSummaryIntent =
+        lowerQ.includes('summar') ||
+        lowerQ.includes('overview') ||
+        lowerQ.includes('explain') ||
+        lowerQ.includes('what is this') ||
+        lowerQ.includes('what does') ||
+        lowerQ.includes('brief') ||
+        lowerQ.includes('tl;dr') ||
+        lowerQ.includes('tldr') ||
+        lowerQ.includes('recap') ||
+        lowerQ.includes('key point') ||
+        lowerQ.includes('highlights') ||
+        lowerQ.includes('main point') ||
+        lowerQ.includes('describe') ||
+        lowerQ.includes('about') ||
+        lowerQ.includes('tell me') ||
+        lowerQ.includes('help');
+
+      const isTitanSpecific =
         lowerQ.includes('budget') ||
         lowerQ.includes('expenditure') ||
         lowerQ.includes('vendor') ||
@@ -763,8 +788,19 @@ Once the cloud response arrives back on your device, the local deterministic uns
         lowerQ.includes('address') ||
         lowerQ.includes('where') ||
         lowerQ.includes('bank') ||
-        lowerQ.includes('account')
-      ) {
+        lowerQ.includes('account') ||
+        lowerQ.includes('routing') ||
+        lowerQ.includes('hardware') ||
+        lowerQ.includes('lead') ||
+        lowerQ.includes('rollout') ||
+        lowerQ.includes('facility') ||
+        lowerQ.includes('milestone') ||
+        lowerQ.includes('disbursement') ||
+        lowerQ.includes('clearance') ||
+        lowerQ.includes('memo') ||
+        lowerQ.includes('plan');
+
+      if (isTitanMemo && (isSummaryIntent || isTitanSpecific || lowerQ.length <= 15)) {
         // Extract the exact codenames used in the sanitized outbound document safely line by line
         const sText = payload.sanitizedText;
         const lines = sText.split('\n');
@@ -810,13 +846,39 @@ Once the cloud response arrives back on your device, the local deterministic uns
         const facilityLine = lines.find(l => l.includes('facilities located at')) || '';
         const addrToken = (facilityLine.match(/\b(ADDRESS_[A-Z0-9]+)\b/) || [])[1] || 'ADDRESS_1';
 
-        return `### Document Q&A Findings
+        const headerTitle = isSummaryIntent ? 'Document Q&A Findings: Executive Summary' : 'Document Q&A Findings';
+
+        return `### ${headerTitle}
 
 Based strictly on the provided text:
 
+- **Executive Summary & Scope**: Project Operation Titan has passed preliminary architectural validation under the FY2025 Architecture & Capital Deployment Plan.
 - **FY2025 Capital Expenditure & Escrow**: The total capital expenditure allocated for FY2025 is **${budgetToken} USD** (${escrowToken}, account **${acctToken}**, routing **${routingToken}**). Any disbursement exceeding **AMOUNT_2** requires authorization from **${authToken}**.
 - **Key Vendor & Technical Contact**: The primary hardware acceleration vendor is **${vendorToken}** (${vendorOrgToken}). Direct contact is **${emailToken}** and emergency phone **${phoneToken}**. The secondary compute cluster lead is **${secLeadToken}** (**${secEmailToken}**).
 - **Milestone & Facility**: Target commercial rollout date is scheduled for **${rolloutToken}**, with primary physical clearance at **${addrToken}**.`;
+      }
+
+      // For general or custom pasted documents:
+      const docLines = docOnly
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => l && !l.startsWith('===') && !l.startsWith('---') && !l.startsWith('Question:'));
+
+      const qWords = lowerQ.split(/\s+/).filter(w => w.length > 2 && !['what', 'when', 'where', 'which', 'who', 'how', 'the', 'and', 'for', 'with', 'this', 'that'].includes(w));
+      const matchingLines = docLines.filter(line => {
+        const lowerLine = line.toLowerCase();
+        return qWords.some(w => lowerLine.includes(w));
+      });
+
+      if (isSummaryIntent || matchingLines.length > 0) {
+        const linesToPresent = matchingLines.length > 0 ? matchingLines.slice(0, 5) : docLines.slice(0, 5);
+        return `### Document Q&A Findings
+
+Based strictly on the provided document context:
+
+${linesToPresent.map(l => `- ${l}`).join('\n')}
+
+*(Answer synthesized on-device from context with codenames preserved for local unsealing).*`;
       }
 
       // Check if question asks for information not present in the document

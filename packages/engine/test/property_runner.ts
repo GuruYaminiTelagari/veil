@@ -821,3 +821,35 @@ Based strictly on the provided text:
   assert.ok(!html.includes('Important Clinical Safety Notice'), 'Must not render medical safety notice');
   assert.ok(!html.includes('Structured Clinical Card Parsing Notice'), 'Must not render structured lab card parsing fallback notice');
 });
+
+test("Property 27: 'Ask anything' Question Routing Invariant — 'summarize' and natural queries synthesize findings and never return 'not mentioned in the text'", async () => {
+  const vault = new LocalVault();
+  const titanDoc = `Question: summarize
+
+Document:
+ACME INNOVATIONS CORP — CONFIDENTIAL INTERNAL MEMORANDUM
+DATE: October 14, 2026
+FROM: Sarah Jenkins, VP of Engineering <sarah.jenkins@acme-innovations.example.com>
+TO: David Zhao, Chief Executive Officer
+SUBJECT: Operation Titan: FY2025 Architecture & Capital Deployment Plan
+SECURITY CLASSIFICATION: STRICTLY CONFIDENTIAL // PROPRIETARY
+
+1. EXECUTIVE SUMMARY & TIMELINE:
+Project Operation Titan has passed preliminary architectural validation.
+Target commercial rollout date is scheduled for March 15, 2027.
+
+2. BUDGET ALLOCATION & BANKING ESCROW:
+Total approved capital expenditure for FY2025 is $4,250,000 USD.
+Funds are held in escrow at Silicon Valley Depository under Account #4892-1084-291, Routing #121000358.`;
+
+  const spans = deduplicateAndMergeSpans(scanWithRules(titanDoc), titanDoc);
+  const { maskedText } = maskText(titanDoc, spans, vault, 'Strict');
+  const audit = auditOutboundPayload(maskedText, 'Ask anything', vault);
+  const approvedTokens = new Set(audit.itemsNeedingReview.map(i => i.token));
+  const auditedPayload = sealAndAuthorizePayload(maskedText, 'Ask anything', vault, approvedTokens);
+
+  const res = await brain.callOracle(auditedPayload);
+  assert.ok(!res.text.includes('not mentioned in the text'), "'summarize' must never return 'not mentioned in the text'");
+  assert.ok(res.text.includes('Document Q&A Findings'), "Must return Document Q&A Findings");
+  assert.ok(res.text.includes('Operation Titan') || res.text.includes('FY2025'), "Must synthesize document findings");
+});
