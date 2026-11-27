@@ -30,7 +30,7 @@ export function renderLedgerModal(receipts: BorderReceipt[]): string {
       <td class="py-2.5 px-3 text-emerald-400 font-bold">${r.onDevicePercentage}%</td>
       <td class="py-2.5 px-3 text-gray-300">${r.maskedCount} items</td>
       <td class="py-2.5 px-3 text-right">
-        <button class="ledger-view-rcpt text-sky-400 hover:underline text-[11px]" data-rcpt-id="${r.id}">View Ticket</button>
+        <button class="ledger-view-rcpt text-sky-400 hover:text-sky-300 hover:underline text-[11px] font-bold cursor-pointer" data-rcpt-id="${r.id}">View Ticket</button>
       </td>
     </tr>
   `).join('');
@@ -47,7 +47,7 @@ export function renderLedgerModal(receipts: BorderReceipt[]): string {
               <p class="text-xs text-gray-400 font-sans">Strictly zero document text or secrets are retained. Metadata only.</p>
             </div>
           </div>
-          <button id="btn-close-ledger" class="text-gray-400 hover:text-white font-mono text-sm px-2 py-1 bg-gray-800 rounded">✕</button>
+          <button id="btn-close-ledger" class="text-gray-400 hover:text-white font-mono text-sm px-2.5 py-1 bg-gray-800 hover:bg-gray-700 rounded cursor-pointer transition" title="Close Ledger">✕</button>
         </div>
 
         <!-- Aggregate Brain Meter Totals -->
@@ -103,7 +103,10 @@ export function renderLedgerModal(receipts: BorderReceipt[]): string {
             </button>
             <span id="firestore-sync-status" class="text-gray-400 text-[11px]">Firestore Invariant: Whitelisted schema only.</span>
           </div>
-          <button id="btn-clear-ledger" class="text-rose-400 hover:underline text-[11px]">Clear Local History</button>
+          <div class="flex items-center space-x-3">
+            <button id="btn-clear-ledger" class="text-rose-400 hover:text-rose-300 hover:underline text-[11px] cursor-pointer">Clear Local History</button>
+            <button id="btn-close-ledger-footer" class="px-3 py-1 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded font-mono text-xs cursor-pointer transition">Close</button>
+          </div>
         </div>
       </div>
     </div>

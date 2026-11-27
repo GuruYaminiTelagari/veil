@@ -118,6 +118,16 @@ class VeilApp {
     // 2. Render UI immediately with default case file so page is NEVER blank
     this.loadCaseFile(0);
     this.bindEvents();
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        if (this.showLedgerModal || this.showPouchModal || this.activeReceipt) {
+          this.showLedgerModal = false;
+          this.showPouchModal = false;
+          this.activeReceipt = null;
+          this.render();
+        }
+      }
+    });
     this.render();
 
     // 3. Load diagnostics & warmup asynchronously in background
@@ -1742,10 +1752,29 @@ Notice: Insurance claim pending authorization with BCBS.`;
       this.showLedgerModal = true;
       this.render();
     });
-    document.getElementById('btn-close-ledger')?.addEventListener('click', () => {
+
+    const closeLedger = () => {
       this.showLedgerModal = false;
       this.render();
+    };
+    document.getElementById('btn-close-ledger')?.addEventListener('click', closeLedger);
+    document.getElementById('btn-close-ledger-footer')?.addEventListener('click', closeLedger);
+    document.getElementById('ledger-modal-overlay')?.addEventListener('click', e => {
+      if (e.target === e.currentTarget) closeLedger();
     });
+
+    document.querySelectorAll('.ledger-view-rcpt').forEach(btn => {
+      btn.addEventListener('click', e => {
+        const rcptId = (e.currentTarget as HTMLElement).getAttribute('data-rcpt-id');
+        const found = this.receiptHistory.find(r => r.id === rcptId);
+        if (found) {
+          this.activeReceipt = found;
+          this.showLedgerModal = false;
+          this.render();
+        }
+      });
+    });
+
     document.getElementById('btn-clear-ledger')?.addEventListener('click', () => {
       this.receiptHistory = [];
       localStorage.removeItem('veil_receipt_history');
@@ -1767,9 +1796,13 @@ Notice: Insurance claim pending authorization with BCBS.`;
       this.showPouchModal = true;
       this.render();
     });
-    document.getElementById('btn-close-pouch')?.addEventListener('click', () => {
+    const closePouch = () => {
       this.showPouchModal = false;
       this.render();
+    };
+    document.getElementById('btn-close-pouch')?.addEventListener('click', closePouch);
+    document.getElementById('pouch-modal-overlay')?.addEventListener('click', e => {
+      if (e.target === e.currentTarget) closePouch();
     });
     document.querySelectorAll('.release-pouch-item').forEach(btn => {
       btn.addEventListener('click', e => {
@@ -1896,9 +1929,13 @@ Notice: Insurance claim pending authorization with BCBS.`;
       });
     }
 
-    document.getElementById('btn-close-receipt')?.addEventListener('click', () => {
+    const closeReceipt = () => {
       this.activeReceipt = null;
       this.render();
+    };
+    document.getElementById('btn-close-receipt')?.addEventListener('click', closeReceipt);
+    document.getElementById('receipt-modal')?.addEventListener('click', e => {
+      if (e.target === e.currentTarget) closeReceipt();
     });
     document.getElementById('btn-download-receipt')?.addEventListener('click', () => {
       if (!this.activeReceipt) return;
